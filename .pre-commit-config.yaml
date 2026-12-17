@@ -1,0 +1,65 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+      - id: mixed-line-ending
+        args: ["--fix=lf"]
+      - id: check-yaml
+      - id: check-json
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: detect-private-key
+      - id: check-added-large-files
+
+  - repo: local
+    hooks:
+      - id: backend-ruff-check
+        name: backend ruff check
+        entry: uv run --directory backend ruff check . ../scripts
+        language: system
+        pass_filenames: false
+        files: ^(backend|scripts)/
+
+      - id: backend-ruff-format
+        name: backend ruff format check
+        entry: uv run --directory backend ruff format --check . ../scripts
+        language: system
+        pass_filenames: false
+        files: ^(backend|scripts)/
+
+      - id: backend-ty
+        name: backend ty check
+        entry: uv run --directory backend ty check
+        language: system
+        pass_filenames: false
+        files: ^backend/
+
+      - id: backend-unittest
+        name: backend unittest discovery
+        entry: uv run --directory backend python -m unittest discover -s tests -t .
+        language: system
+        pass_filenames: false
+        files: ^backend/
+
+      - id: frontend-lint
+        name: frontend pnpm lint
+        entry: pnpm --dir frontend run lint
+        language: system
+        pass_filenames: false
+        files: ^frontend/
+
+      - id: frontend-typecheck
+        name: frontend pnpm typecheck
+        entry: pnpm --dir frontend run typecheck
+        language: system
+        pass_filenames: false
+        files: ^frontend/
+
+      - id: versions-check
+        name: versions.toml consistency check
+        entry: uv run --directory backend python ../scripts/check_versions.py
+        language: system
+        pass_filenames: false
+        files: ^(versions\.toml|backend/pyproject\.toml|backend/\.python-version|frontend/package\.json|\.github/workflows/.*\.ya?ml|backend/Dockerfile|frontend/Dockerfile)$
