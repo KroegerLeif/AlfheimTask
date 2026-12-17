@@ -20,6 +20,24 @@
 - Update `## [Unreleased]` for user-visible or operationally relevant changes.
 - `CHANGELOG.md` is the **single source of truth for GitHub Release notes** when `dev` squash-merges into `main` and container images are built and published.
 
+### Post-Release Sync (`main` -> `dev`)
+
+Because `dev` merges into `main` via a **squash commit**, `main` receives a new commit SHA outside `dev`'s history. Immediately after each release squash-merge into `main`:
+
+1. Fetch remotes and update `dev`:
+   ```sh
+   git fetch origin
+   git switch dev
+   git pull --ff-only origin dev
+   ```
+2. Merge `origin/main` back into `dev` with a regular merge commit (never force-push `dev`, and never squash `main` back into `dev`):
+   ```sh
+   git merge --no-ff origin/main -m "chore(release): sync main into dev after vX.Y.Z"
+   ```
+3. Inspect `CHANGELOG.md` to confirm `merge=union` introduced no duplicate lines, then push `origin/dev`.
+
+This keeps `dev` 0 commits behind `main`, preserves granular development history on `dev`, and prevents duplicate commits or conflicts on the next `dev -> main` release PR.
+
 ## Forbidden Files & Secret Hygiene
 
 - Never commit or push IDE metadata (`.idea/`, `*.iml`, `.vscode/`), OS files (`.DS_Store`), real `.env` files, certificates, keys, or secrets.

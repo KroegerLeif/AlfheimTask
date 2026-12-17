@@ -13,3 +13,7 @@ squash-merges into `main` and container images are published.
 - Repository governance, AI agent rules (`.ai/` and `AGENTS.md`), and worktree workflow standards.
 - Root configuration templates (`versions.toml`, `.env.example`, `LICENSE`, `README.md`, `CHANGELOG.md`).
 - Feature-Driven Design (FDD) monorepo directory skeleton across `backend/`, `frontend/`, `scripts/`, and `docs/`.
+- Backend dev tooling baseline (`uv` lockfile, `ruff`, `ty`, `unittest` smoke test), frontend `pnpm` baseline scripts, and `scripts/check_versions.py` version alignment check.
+- Local `.pre-commit-config.yaml` hygiene and toolchain quality gates.
+- GitHub Actions CI (`backend`, `frontend`, `governance`), `main` branch guard, release workflow (`CHANGELOG.md` releases and conditional GHCR image publishing), Dependabot configuration targeting `dev`, and security-only minor/patch auto-merge workflow.
+- Post-release `main` -> `dev` sync procedure documented in `.ai/rules/git-workflow.md`.
