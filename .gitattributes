@@ -1,0 +1,19 @@
+# Enforce LF line endings across platforms
+* text=auto eol=lf
+*.sh text eol=lf
+
+# Reduce merge conflicts when updating release notes across branches
+CHANGELOG.md merge=union
+
+# Binary assets
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.eot binary
+*.pdf binary

@@ -1,0 +1,49 @@
+# Git & CI metadata
+.git
+.gitignore
+.gitattributes
+.github
+
+# IDE & OS metadata
+.idea
+*.iml
+.vscode
+.DS_Store
+
+# AI governance & human documentation
+.ai
+AGENTS.md
+docs
+README.md
+CHANGELOG.md
+LICENSE
+
+# Local environment & secrets
+.env
+.env.*
+secrets
+
+# Python caches & virtualenvs
+**/__pycache__
+**/*.py[cod]
+**/.venv
+**/venv
+**/.ruff_cache
+**/.ty
+**/.pytest_cache
+**/.coverage
+**/htmlcov
+
+# Frontend dependencies & build outputs
+**/node_modules
+**/.next
+**/out
+**/.pnpm-store
+
+# Tests & runtime temp files
+**/tests
+**/*.test.*
+**/*.spec.*
+*.log
+tmp
+pgdata

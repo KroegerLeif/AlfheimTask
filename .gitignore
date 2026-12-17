@@ -1,0 +1,58 @@
+# IDE & Editor metadata
+.idea/
+*.iml
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
+# Environment & secrets (keep .env.example tracked)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+secrets/
+
+# Python / uv / ruff / ty / unittest
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.ruff_cache/
+.ty/
+.mypy_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Frontend / Node / pnpm / Next.js
+node_modules/
+.next/
+out/
+.pnpm-store/
+*.tsbuildinfo
+npm-debug.log*
+pnpm-debug.log*
+
+# Runtime data, databases & logs
+*.db
+*.sqlite
+*.sqlite3
+*.log
+logs/
+tmp/
+pgdata/
+
+# Local Git / worktree / merge artifacts
+.worktrees/
+*.orig
