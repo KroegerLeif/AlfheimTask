@@ -1,0 +1,26 @@
+name: Main Branch Guard
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  enforce-dev-only:
+    name: enforce-dev-only
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify PR originates from dev in this repository
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+        run: |
+          if [ "$HEAD_REPO" != "$BASE_REPO" ] || [ "$HEAD_REF" != "dev" ]; then
+            echo "::error::Only the 'dev' branch in '$BASE_REPO' may merge into 'main' (got '$HEAD_REPO:$HEAD_REF')."
+            exit 1
+          fi
+          echo "Verified: pull request targets 'main' from '$BASE_REPO:dev'."
