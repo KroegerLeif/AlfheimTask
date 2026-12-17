@@ -1,0 +1,15 @@
+# Changelog
+
+All notable changes to AlfheimTask are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+This file is the single source of truth for GitHub Release notes when `dev`
+squash-merges into `main` and container images are published.
+
+## [Unreleased]
+
+### Added
+- Repository governance, AI agent rules (`.ai/` and `AGENTS.md`), and worktree workflow standards.
+- Root configuration templates (`versions.toml`, `.env.example`, `LICENSE`, `README.md`, `CHANGELOG.md`).
+- Feature-Driven Design (FDD) monorepo directory skeleton across `backend/`, `frontend/`, `scripts/`, and `docs/`.
