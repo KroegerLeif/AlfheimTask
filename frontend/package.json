@@ -2,9 +2,13 @@
   "name": "alfheim-task-frontend",
   "version": "0.1.0-dev",
   "private": true,
-  "packageManager": "pnpm@10.0.0",
+  "packageManager": "pnpm@10.34.10",
   "engines": {
     "node": ">=22"
   },
-  "scripts": {}
+  "scripts": {
+    "lint": "node -e \"console.log('frontend lint: no application sources yet (Phase 1 baseline)');\"",
+    "typecheck": "node -e \"console.log('frontend typecheck: no application sources yet (Phase 1 baseline)');\"",
+    "build": "node -e \"console.log('frontend build: no application sources yet (Phase 1 baseline)');\""
+  }
 }
