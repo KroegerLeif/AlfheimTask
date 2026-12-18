@@ -1,0 +1,182 @@
+"""Verify runtime and toolchain version alignment against versions.toml."""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+import tomllib
+from pathlib import Path
+from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _load_toml(path: Path) -> dict[str, Any]:
+    with path.open("rb") as handle:
+        return tomllib.load(handle)
+
+
+def _check_backend(versions: dict[str, Any], errors: list[str]) -> None:
+    runtime = versions["runtime"]
+    backend_versions = versions["backend"]
+    python_ver: str = runtime["python"]
+    expected_py_tag = f"py{python_ver.replace('.', '')}"
+
+    pyproject_path = REPO_ROOT / "backend" / "pyproject.toml"
+    pyproject = _load_toml(pyproject_path)
+
+    requires_python = pyproject.get("project", {}).get("requires-python")
+    if requires_python != f">={python_ver}":
+        errors.append(
+            f"backend/pyproject.toml requires-python={requires_python!r}, expected '>={python_ver}'"
+        )
+
+    ruff_target = pyproject.get("tool", {}).get("ruff", {}).get("target-version")
+    if ruff_target != expected_py_tag:
+        errors.append(
+            f"backend/pyproject.toml tool.ruff.target-version={ruff_target!r}, "
+            f"expected {expected_py_tag!r}"
+        )
+
+    ty_python = pyproject.get("tool", {}).get("ty", {}).get("environment", {}).get("python-version")
+    if ty_python != python_ver:
+        errors.append(
+            f"backend/pyproject.toml tool.ty.environment.python-version={ty_python!r}, "
+            f"expected {python_ver!r}"
+        )
+
+    dev_deps: list[str] = pyproject.get("dependency-groups", {}).get("dev", [])
+    for tool_name in ("ruff", "ty"):
+        expected_spec = f"{tool_name}{backend_versions[tool_name]}"
+        if expected_spec not in dev_deps:
+            errors.append(
+                f"backend/pyproject.toml dependency-groups.dev missing {expected_spec!r} "
+                f"(found {dev_deps!r})"
+            )
+
+    python_version_file = REPO_ROOT / "backend" / ".python-version"
+    if not python_version_file.is_file():
+        errors.append("backend/.python-version is missing")
+    else:
+        pinned_python = python_version_file.read_text(encoding="utf-8").strip()
+        if pinned_python != python_ver:
+            errors.append(f"backend/.python-version={pinned_python!r}, expected {python_ver!r}")
+
+
+def _check_frontend(versions: dict[str, Any], errors: list[str]) -> None:
+    runtime = versions["runtime"]
+    node_ver: str = runtime["node"]
+    pnpm_ver: str = runtime["pnpm"]
+
+    package_json_path = REPO_ROOT / "frontend" / "package.json"
+    package_json: dict[str, Any] = json.loads(package_json_path.read_text(encoding="utf-8"))
+
+    package_manager = str(package_json.get("packageManager", ""))
+    if not (
+        package_manager == f"pnpm@{pnpm_ver}" or package_manager.startswith(f"pnpm@{pnpm_ver}.")
+    ):
+        errors.append(
+            f"frontend/package.json packageManager={package_manager!r}, "
+            f"expected prefix 'pnpm@{pnpm_ver}.'"
+        )
+
+    engines_node = package_json.get("engines", {}).get("node")
+    if engines_node != f">={node_ver}":
+        errors.append(
+            f"frontend/package.json engines.node={engines_node!r}, expected '>={node_ver}'"
+        )
+
+
+def _check_workflows(versions: dict[str, Any], errors: list[str]) -> None:
+    workflows_dir = REPO_ROOT / ".github" / "workflows"
+    if not workflows_dir.is_dir():
+        return
+
+    runtime = versions["runtime"]
+    python_ver: str = runtime["python"]
+    uv_ver: str = runtime["uv"]
+    node_ver: str = runtime["node"]
+
+    # Match YAML key-value pins without introducing third-party YAML parser dependencies.
+    python_pattern = re.compile(r"^\s*python-version:\s*['\"]?([0-9.]+)['\"]?\s*$")
+    node_pattern = re.compile(r"^\s*node-version:\s*['\"]?([0-9.]+)['\"]?\s*$")
+    uv_uses_pattern = re.compile(r"uses:\s*astral-sh/setup-uv@")
+    uv_version_pattern = re.compile(r"^\s*version:\s*['\"]?([0-9.]+)['\"]?\s*$")
+
+    for workflow_path in sorted(workflows_dir.glob("*.yml")):
+        lines = workflow_path.read_text(encoding="utf-8").splitlines()
+        rel = workflow_path.relative_to(REPO_ROOT)
+        in_setup_uv = False
+
+        for line_no, line in enumerate(lines, start=1):
+            if uv_uses_pattern.search(line):
+                in_setup_uv = True
+                continue
+            if in_setup_uv and line.strip().startswith("- "):
+                in_setup_uv = False
+
+            py_match = python_pattern.match(line)
+            if py_match and py_match.group(1) != python_ver:
+                errors.append(
+                    f"{rel}:{line_no} python-version={py_match.group(1)!r}, expected {python_ver!r}"
+                )
+
+            node_match = node_pattern.match(line)
+            if node_match:
+                found_node = node_match.group(1)
+                if found_node != node_ver and not found_node.startswith(f"{node_ver}."):
+                    errors.append(
+                        f"{rel}:{line_no} node-version={found_node!r}, "
+                        f"expected {node_ver!r} (or {node_ver}.x)"
+                    )
+
+            if in_setup_uv:
+                uv_match = uv_version_pattern.match(line)
+                if uv_match:
+                    found_uv = uv_match.group(1)
+                    if found_uv != uv_ver and not found_uv.startswith(f"{uv_ver}."):
+                        errors.append(
+                            f"{rel}:{line_no} setup-uv version={found_uv!r}, "
+                            f"expected {uv_ver!r} (or {uv_ver}.x)"
+                        )
+                    in_setup_uv = False
+
+
+def _check_dockerfiles(versions: dict[str, Any], errors: list[str]) -> None:
+    docker = versions.get("docker", {})
+    dockerfile_expectations = [
+        (REPO_ROOT / "backend" / "Dockerfile", docker.get("python_image")),
+        (REPO_ROOT / "frontend" / "Dockerfile", docker.get("node_image")),
+    ]
+    for path, expected_image in dockerfile_expectations:
+        if not path.is_file() or not expected_image:
+            continue
+        content = path.read_text(encoding="utf-8")
+        if f"FROM {expected_image}" not in content:
+            errors.append(
+                f"{path.relative_to(REPO_ROOT)} does not reference base image {expected_image!r}"
+            )
+
+
+def main() -> int:
+    versions = _load_toml(REPO_ROOT / "versions.toml")
+    errors: list[str] = []
+
+    _check_backend(versions, errors)
+    _check_frontend(versions, errors)
+    _check_workflows(versions, errors)
+    _check_dockerfiles(versions, errors)
+
+    if errors:
+        print("Version alignment check FAILED:", file=sys.stderr)
+        for error in errors:
+            print(f"  - {error}", file=sys.stderr)
+        return 1
+
+    print("Version alignment check passed (versions.toml matches manifests and workflows).")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

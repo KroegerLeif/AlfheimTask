@@ -7,6 +7,16 @@ requires-python = ">=3.13"
 # aligned with versions.toml.
 dependencies = []
 
+[dependency-groups]
+dev = [
+    "ruff>=0.17",
+    "ty>=1.5",
+]
+
+[tool.uv]
+# Prevent uv from trying to build an empty src package before runtime scaffolding lands.
+package = false
+
 [tool.ruff]
 target-version = "py313"
 line-length = 100
@@ -17,3 +27,6 @@ select = ["E", "F", "I", "B", "UP", "SIM"]
 
 [tool.ty.environment]
 python-version = "3.13"
+
+[tool.ty.src]
+include = ["src", "tests"]

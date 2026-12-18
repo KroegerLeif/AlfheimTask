@@ -1,0 +1,78 @@
+name: Dependabot Auto-Merge
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, labeled]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  auto-merge:
+    name: auto-merge
+    runs-on: ubuntu-latest
+    if: github.actor == 'dependabot[bot]' && github.event.pull_request.base.ref == 'dev'
+    steps:
+      - name: Fetch Dependabot metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@v3
+        with:
+          github-token: ${{ secrets.DEPENDABOT_ALERT_TOKEN || secrets.GITHUB_TOKEN }}
+          alert-lookup: ${{ secrets.DEPENDABOT_ALERT_TOKEN != '' }}
+
+      - name: Evaluate security update eligibility
+        id: eligibility
+        env:
+          UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
+          ALERT_STATE: ${{ steps.metadata.outputs.alert-state }}
+          GHSA_ID: ${{ steps.metadata.outputs.ghsa-id }}
+          PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          update_type = os.environ.get("UPDATE_TYPE", "")
+          alert_state = os.environ.get("ALERT_STATE", "").upper()
+          ghsa_id = os.environ.get("GHSA_ID", "").strip()
+          labels = {label.lower() for label in json.loads(os.environ.get("PR_LABELS_JSON", "[]"))}
+          body = os.environ.get("PR_BODY", "")
+
+          # Inspect only the PR preamble before changelogs/details to avoid matching CVE mentions in routine bumps.
+          preamble = body.split("<details>", 1)[0].split("\n---", 1)[0]
+
+          is_security = (
+              alert_state == "OPEN"
+              or bool(ghsa_id)
+              or "security" in labels
+              or "github.com/advisories/GHSA-" in preamble
+              or "/security/dependabot/" in preamble
+          )
+          is_minor_or_patch = update_type in {
+              "version-update:semver-patch",
+              "version-update:semver-minor",
+          }
+          eligible = is_security and is_minor_or_patch
+
+          output_path = Path(os.environ["GITHUB_OUTPUT"])
+          with output_path.open("a", encoding="utf-8") as handle:
+              handle.write(f"is-security={'true' if is_security else 'false'}\n")
+              handle.write(f"eligible={'true' if eligible else 'false'}\n")
+
+          summary_path = Path(os.environ["GITHUB_STEP_SUMMARY"])
+          with summary_path.open("a", encoding="utf-8") as handle:
+              handle.write("### Dependabot Auto-Merge Evaluation\n\n")
+              handle.write(f"- **Update type:** `{update_type or 'unknown'}`\n")
+              handle.write(f"- **Security update:** `{is_security}`\n")
+              handle.write(f"- **Auto-merge eligible:** `{eligible}`\n")
+          PY
+
+      - name: Enable auto-merge for minor and patch security updates
+        if: steps.eligibility.outputs.eligible == 'true'
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh pr merge --auto --rebase "$PR_URL"
