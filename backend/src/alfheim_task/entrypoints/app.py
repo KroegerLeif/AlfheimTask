@@ -1,0 +1,115 @@
+"""FastAPI ASGI application factory with mounted FastMCP server."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from typing import Literal
+
+from fastapi import FastAPI, Request, status
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+
+from alfheim_task.core.auth import AuthResolver
+from alfheim_task.core.database import DatabaseLifecycle, DatabaseManager
+from alfheim_task.core.errors import register_exception_handlers
+from alfheim_task.core.settings import Settings, load_settings
+from alfheim_task.core.telemetry import TelemetryRuntime, configure_telemetry
+from alfheim_task.entrypoints.mcp import create_mcp_server
+
+
+class HealthResponse(BaseModel):
+    """Liveness response schema."""
+
+    status: Literal["ok"]
+    service: str
+    version: str
+    environment: str
+
+
+class ReadyResponse(BaseModel):
+    """Readiness response schema."""
+
+    status: Literal["ready", "not_ready"]
+    database: Literal["ok", "unavailable"]
+
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    database: DatabaseLifecycle | None = None,
+    telemetry: TelemetryRuntime | None = None,
+    register_otel_globals: bool | None = None,
+) -> FastAPI:
+    """Create and configure the single ASGI service (FastAPI + mounted FastMCP)."""
+    resolved_settings = settings or load_settings()
+    should_register_globals = (
+        resolved_settings.app_env != "test"
+        if register_otel_globals is None
+        else register_otel_globals
+    )
+    telemetry_runtime = telemetry or configure_telemetry(
+        resolved_settings,
+        register_globals=should_register_globals,
+    )
+    database_manager: DatabaseLifecycle = database or DatabaseManager(resolved_settings)
+    auth_resolver = AuthResolver(resolved_settings)
+
+    mcp_server = create_mcp_server(resolved_settings, auth_resolver)
+    # Mount with internal path "/" so the final endpoint lives directly under MCP_MOUNT_PATH.
+    mcp_app = mcp_server.http_app(path="/")
+
+    @asynccontextmanager
+    async def app_lifespan(target_app: FastAPI) -> AsyncGenerator[None]:
+        # Nest FastMCP's lifespan explicitly without yielding a state dict so all ASGI runners work.
+        async with mcp_app.lifespan(target_app):
+            try:
+                yield
+            finally:
+                await database_manager.dispose()
+                telemetry_runtime.shutdown()
+
+    app = FastAPI(
+        title="AlfheimTask API",
+        version=resolved_settings.app_version,
+        lifespan=app_lifespan,
+    )
+
+    app.state.settings = resolved_settings
+    app.state.database = database_manager
+    app.state.auth_resolver = auth_resolver
+    app.state.telemetry = telemetry_runtime
+    app.state.mcp = mcp_server
+
+    register_exception_handlers(app)
+    telemetry_runtime.instrument_fastapi(app)
+
+    @app.get("/health", response_model=HealthResponse, tags=["system"])
+    async def health() -> HealthResponse:
+        return HealthResponse(
+            status="ok",
+            service=resolved_settings.otel_service_name,
+            version=resolved_settings.app_version,
+            environment=resolved_settings.app_env,
+        )
+
+    @app.get(
+        "/ready",
+        response_model=ReadyResponse,
+        responses={status.HTTP_503_SERVICE_UNAVAILABLE: {"model": ReadyResponse}},
+        tags=["system"],
+    )
+    async def ready(request: Request) -> JSONResponse:
+        db_manager: DatabaseManager = request.app.state.database
+        readiness = await db_manager.check_readiness()
+        if readiness.ready:
+            payload = ReadyResponse(status="ready", database="ok")
+            return JSONResponse(status_code=status.HTTP_200_OK, content=payload.model_dump())
+        payload = ReadyResponse(status="not_ready", database="unavailable")
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content=payload.model_dump(),
+        )
+
+    app.mount(resolved_settings.mcp_mount_path, mcp_app)
+    return app
