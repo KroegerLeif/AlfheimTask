@@ -17,6 +17,22 @@ def _load_toml(path: Path) -> dict[str, Any]:
         return tomllib.load(handle)
 
 
+_REQ_PATTERN = re.compile(r"^([A-Za-z0-9._-]+)(?:\[[^\]]+\])?\s*(.*)$")
+
+
+def _parse_requirements(specs: list[str]) -> dict[str, str]:
+    """Map normalized PEP 503 package names to their version specifier strings."""
+    parsed: dict[str, str] = {}
+    for raw in specs:
+        match = _REQ_PATTERN.match(raw.strip())
+        if not match:
+            continue
+        name = re.sub(r"[-_.]+", "-", match.group(1)).lower()
+        specifier = match.group(2).strip()
+        parsed[name] = specifier
+    return parsed
+
+
 def _check_backend(versions: dict[str, Any], errors: list[str]) -> None:
     runtime = versions["runtime"]
     backend_versions = versions["backend"]
@@ -46,13 +62,33 @@ def _check_backend(versions: dict[str, Any], errors: list[str]) -> None:
             f"expected {python_ver!r}"
         )
 
-    dev_deps: list[str] = pyproject.get("dependency-groups", {}).get("dev", [])
-    for tool_name in ("ruff", "ty"):
-        expected_spec = f"{tool_name}{backend_versions[tool_name]}"
-        if expected_spec not in dev_deps:
+    runtime_deps = _parse_requirements(pyproject.get("project", {}).get("dependencies", []))
+    runtime_expectations: dict[str, str] = {
+        "fastapi": backend_versions["fastapi"],
+        "fastmcp": backend_versions["fastmcp"],
+        "sqlalchemy": backend_versions["sqlalchemy"],
+        "alembic": backend_versions["alembic"],
+        "psycopg": backend_versions["psycopg"],
+        "opentelemetry-api": backend_versions["opentelemetry"],
+        "opentelemetry-sdk": backend_versions["opentelemetry"],
+        "opentelemetry-exporter-otlp-proto-http": backend_versions["opentelemetry"],
+    }
+    for pkg_name, expected_spec in runtime_expectations.items():
+        actual_spec = runtime_deps.get(pkg_name)
+        if actual_spec != expected_spec:
             errors.append(
-                f"backend/pyproject.toml dependency-groups.dev missing {expected_spec!r} "
-                f"(found {dev_deps!r})"
+                f"backend/pyproject.toml project.dependencies {pkg_name}={actual_spec!r}, "
+                f"expected {expected_spec!r}"
+            )
+
+    dev_deps = _parse_requirements(pyproject.get("dependency-groups", {}).get("dev", []))
+    for tool_name in ("ruff", "ty"):
+        expected_spec = backend_versions[tool_name]
+        actual_spec = dev_deps.get(tool_name)
+        if actual_spec != expected_spec:
+            errors.append(
+                f"backend/pyproject.toml dependency-groups.dev {tool_name}={actual_spec!r}, "
+                f"expected {expected_spec!r}"
             )
 
     python_version_file = REPO_ROOT / "backend" / ".python-version"
