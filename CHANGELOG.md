@@ -17,3 +17,4 @@ squash-merges into `main` and container images are published.
 - Local `.pre-commit-config.yaml` hygiene and toolchain quality gates.
 - GitHub Actions CI (`backend`, `frontend`, `governance`), `main` branch guard, release workflow (`CHANGELOG.md` releases and conditional GHCR image publishing), Dependabot configuration targeting `dev`, and security-only minor/patch auto-merge workflow.
 - Post-release `main` -> `dev` sync procedure documented in `.ai/rules/git-workflow.md`.
+- Backend foundation under `backend/` (`core/settings.py`, `core/errors.py`, `core/auth.py`, `core/telemetry.py`, `core/database.py`, `entrypoints/app.py`, `entrypoints/mcp.py`), async Alembic wiring (`backend/migrations/`), push-based OpenTelemetry (`http/protobuf`) for logs/traces/metrics with clean local fallback, mounted FastMCP `system_health` probe, and `unittest` coverage.
