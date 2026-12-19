@@ -12,6 +12,9 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from alfheim_task.core.database import Base
 from alfheim_task.core.settings import load_settings
+from alfheim_task.features.chores.infrastructure import (
+    models as _chores_models,  # noqa: F401 - register ORM tables on Base.metadata
+)
 
 config = context.config
 
