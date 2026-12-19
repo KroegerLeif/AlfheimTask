@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -65,6 +66,18 @@ class Settings(BaseSettings):
     otel_traces_exporter: OtelExporterMode = "otlp"
     otel_metrics_exporter: OtelExporterMode = "otlp"
     otel_log_level: str = "INFO"
+
+    @field_validator("tz")
+    @classmethod
+    def _validate_tz(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("TZ must not be blank")
+        try:
+            ZoneInfo(normalized)
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError(f"Invalid IANA timezone for TZ: {value!r}") from exc
+        return normalized
 
     @field_validator("household_slug")
     @classmethod
