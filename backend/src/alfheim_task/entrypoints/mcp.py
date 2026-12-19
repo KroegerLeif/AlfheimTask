@@ -9,6 +9,8 @@ from fastmcp.server.dependencies import get_http_headers
 
 from alfheim_task.core.auth import AuthContext, AuthResolver
 from alfheim_task.core.settings import Settings
+from alfheim_task.features.chores.application.service import ChoreServiceScope
+from alfheim_task.features.chores.mcp.tools import register_chore_tools
 
 
 def _proxy_headers(settings: Settings) -> dict[str, str]:
@@ -25,7 +27,12 @@ def resolve_mcp_auth_context(auth_resolver: AuthResolver, settings: Settings) ->
     return auth_resolver.resolve_headers(_proxy_headers(settings))
 
 
-def create_mcp_server(settings: Settings, auth_resolver: AuthResolver) -> FastMCP:
+def create_mcp_server(
+    settings: Settings,
+    auth_resolver: AuthResolver,
+    *,
+    chore_service_scope: ChoreServiceScope | None = None,
+) -> FastMCP:
     """Create the mounted FastMCP server backed by shared core infrastructure."""
     mcp = FastMCP(name=settings.otel_service_name, version=settings.app_version)
 
@@ -45,5 +52,14 @@ def create_mcp_server(settings: Settings, auth_resolver: AuthResolver) -> FastMC
             "authenticated_user": auth_context.user_id if auth_context is not None else None,
             "auth_source": auth_context.auth_source if auth_context is not None else None,
         }
+
+    if chore_service_scope is not None:
+        register_chore_tools(
+            mcp,
+            settings=settings,
+            auth_resolver=auth_resolver,
+            service_scope=chore_service_scope,
+            resolve_auth=resolve_mcp_auth_context,
+        )
 
     return mcp
