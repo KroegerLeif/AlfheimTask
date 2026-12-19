@@ -94,6 +94,16 @@ class TestSettings(unittest.TestCase):
         with self.assertRaises(ValidationError):
             Settings(_env_file=None, otel_log_level="VERBOSE")  # type: ignore[call-arg]
 
+    def test_validates_iana_timezone(self) -> None:
+        settings = Settings(_env_file=None, tz="  UTC ")  # type: ignore[call-arg]
+        self.assertEqual(settings.tz, "UTC")
+
+        with self.assertRaises(ValidationError):
+            Settings(_env_file=None, tz="Mars/Olympus_Mons")  # type: ignore[call-arg]
+
+        with self.assertRaises(ValidationError):
+            Settings(_env_file=None, tz="   ")  # type: ignore[call-arg]
+
 
 if __name__ == "__main__":
     unittest.main()
