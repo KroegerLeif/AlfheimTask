@@ -11,7 +11,7 @@ from fastapi import Request
 from alfheim_task.core.errors import AuthenticationError, ConfigurationError
 from alfheim_task.core.settings import Settings
 
-AuthSource = Literal["proxy_header", "dev_bypass"]
+AuthSource = Literal["proxy_header", "dev_bypass", "ha_webhook"]
 
 
 @dataclass(frozen=True, slots=True)

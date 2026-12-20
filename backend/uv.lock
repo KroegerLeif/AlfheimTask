@@ -42,6 +42,7 @@ dependencies = [
     { name = "alembic" },
     { name = "fastapi" },
     { name = "fastmcp" },
+    { name = "httpx" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "opentelemetry-instrumentation-fastapi" },
@@ -54,7 +55,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "httpx" },
     { name = "ruff" },
     { name = "ty" },
 ]
@@ -64,6 +64,7 @@ requires-dist = [
     { name = "alembic", specifier = ">=1.20.1,<2.0" },
     { name = "fastapi", specifier = ">=0.168.3,<0.169" },
     { name = "fastmcp", specifier = ">=4.2.10,<5.0" },
+    { name = "httpx", specifier = ">=0.29.0,<0.30" },
     { name = "opentelemetry-api", specifier = ">=1.46.2,<2.0" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.46.2,<2.0" },
     { name = "opentelemetry-instrumentation-fastapi", specifier = ">=0.67b2,<0.68" },
@@ -76,7 +77,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "httpx", specifier = ">=0.29.0,<0.30" },
     { name = "ruff", specifier = ">=0.17.8,<0.18" },
     { name = "ty", specifier = ">=1.5.0,<2.0" },
 ]

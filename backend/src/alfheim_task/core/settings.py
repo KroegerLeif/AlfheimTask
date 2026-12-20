@@ -10,6 +10,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from alfheim_task.core.home_assistant import parse_allowed_hosts, validate_ha_base_url
+
 AppEnv = Literal["development", "test", "production"]
 OtelExporterMode = Literal["otlp", "console", "none"]
 
@@ -67,6 +69,21 @@ class Settings(BaseSettings):
     otel_metrics_exporter: OtelExporterMode = "otlp"
     otel_log_level: str = "INFO"
 
+    ha_base_url: str = "http://homeassistant.local:8123"
+    ha_webhook_header: str = "X-HA-Webhook-Secret"
+    ha_webhook_secret: str = ""
+    ha_allow_auto_create_rules: bool = False
+    ha_api_token: str = ""
+    ha_callback_enabled: bool = False
+    ha_callback_timeout_seconds: float = Field(default=3.0, ge=0.5, le=15.0)
+    ha_callback_max_retries: int = Field(default=2, ge=0, le=5)
+    ha_allowed_hosts: str = ""
+
+    @property
+    def parsed_ha_allowed_hosts(self) -> tuple[str, ...]:
+        """Return normalized host entries from HA_ALLOWED_HOSTS."""
+        return parse_allowed_hosts(self.ha_allowed_hosts)
+
     @field_validator("tz")
     @classmethod
     def _validate_tz(cls, value: str) -> str:
@@ -90,7 +107,12 @@ class Settings(BaseSettings):
             )
         return normalized
 
-    @field_validator("auth_user_header", "auth_fallback_user_header", "dev_auth_user")
+    @field_validator(
+        "auth_user_header",
+        "auth_fallback_user_header",
+        "dev_auth_user",
+        "ha_webhook_header",
+    )
     @classmethod
     def _validate_non_empty_string(cls, value: str) -> str:
         normalized = value.strip()
@@ -145,6 +167,26 @@ class Settings(BaseSettings):
             raise ValueError("DEV_AUTH_BYPASS=true is forbidden when APP_ENV=production")
         if self.api_base_path == self.mcp_mount_path:
             raise ValueError("API_BASE_PATH and MCP_MOUNT_PATH must not be identical")
+
+        self.ha_base_url = validate_ha_base_url(
+            self.ha_base_url,
+            allowed_hosts=self.parsed_ha_allowed_hosts,
+        )
+
+        if self.app_env == "production":
+            webhook_secret = self.ha_webhook_secret.strip()
+            if not webhook_secret or webhook_secret.lower() == "change-me":
+                raise ValueError(
+                    "HA_WEBHOOK_SECRET must be set to a non-placeholder secret "
+                    "when APP_ENV=production"
+                )
+            if self.ha_callback_enabled:
+                api_token = self.ha_api_token.strip()
+                if not api_token or api_token.lower() == "change-me":
+                    raise ValueError(
+                        "HA_API_TOKEN must be set to a non-placeholder token when "
+                        "HA_CALLBACK_ENABLED=true and APP_ENV=production"
+                    )
         return self
 
 
