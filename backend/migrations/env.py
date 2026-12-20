@@ -15,6 +15,9 @@ from alfheim_task.core.settings import load_settings
 from alfheim_task.features.chores.infrastructure import (
     models as _chores_models,  # noqa: F401 - register ORM tables on Base.metadata
 )
+from alfheim_task.features.home_assistant.infrastructure import (
+    models as _ha_models,  # noqa: F401 - register ORM tables on Base.metadata
+)
 
 config = context.config
 

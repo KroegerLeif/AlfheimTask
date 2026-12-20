@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import UTC, datetime
 from uuid import UUID
@@ -45,6 +45,7 @@ from alfheim_task.features.chores.infrastructure.repository import SqlAlchemyCho
 logger = logging.getLogger(__name__)
 
 type Clock = Callable[[], datetime]
+type ChoreCompletedHook = Callable[[AuthContext, CompleteChoreResult], Awaitable[None]]
 type ChoreServiceScope = Callable[[], AbstractAsyncContextManager[ChoreService]]
 
 
@@ -68,10 +69,12 @@ class ChoreService:
         *,
         tz_name: str,
         clock: Clock | None = None,
+        on_chore_completed: ChoreCompletedHook | None = None,
     ) -> None:
         self._repository = repository
         self._tz_name = tz_name
         self._clock = clock or _utc_now
+        self._on_chore_completed = on_chore_completed
 
     def _now(self) -> datetime:
         return ensure_utc(self._clock(), field_name="clock")
@@ -213,10 +216,21 @@ class ChoreService:
             auth.user_id,
             persisted_completion.next_due_at,
         )
-        return CompleteChoreResult(
+        result = CompleteChoreResult(
             chore=persisted_chore,
             completion=persisted_completion,
         )
+        if self._on_chore_completed is not None:
+            # Isolate post-commit listeners so external integration outages never break completion.
+            try:
+                await self._on_chore_completed(auth, result)
+            except Exception:
+                logger.exception(
+                    "Post-completion listener failed for chore %s in household=%s",
+                    persisted_chore.id,
+                    auth.household_slug,
+                )
+        return result
 
     async def reopen_chore(self, auth: AuthContext, chore_id: UUID) -> Chore:
         """Reopen a completed or archived chore."""
@@ -254,6 +268,7 @@ def build_database_chore_service_scope(
     *,
     tz_name: str,
     clock: Clock | None = None,
+    on_chore_completed: ChoreCompletedHook | None = None,
 ) -> ChoreServiceScope:
     """Create a per-operation async scope yielding a DB-backed ChoreService."""
 
@@ -263,6 +278,11 @@ def build_database_chore_service_scope(
             raise DatabaseUnavailableError("Database session factory is unavailable")
         async with database.session_factory() as session:
             repository = SqlAlchemyChoreRepository(session)
-            yield ChoreService(repository, tz_name=tz_name, clock=clock)
+            yield ChoreService(
+                repository,
+                tz_name=tz_name,
+                clock=clock,
+                on_chore_completed=on_chore_completed,
+            )
 
     return _scope

@@ -11,6 +11,7 @@ dependencies = [
     "alembic>=1.20.1,<2.0",
     "fastapi>=0.168.3,<0.169",
     "fastmcp>=4.2.10,<5.0",
+    "httpx>=0.29.0,<0.30",
     "opentelemetry-api>=1.46.2,<2.0",
     "opentelemetry-exporter-otlp-proto-http>=1.46.2,<2.0",
     "opentelemetry-instrumentation-fastapi>=0.67b2,<0.68",
@@ -23,7 +24,6 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "httpx>=0.29.0,<0.30",
     "ruff>=0.17.8,<0.18",
     "ty>=1.5.0,<2.0",
 ]

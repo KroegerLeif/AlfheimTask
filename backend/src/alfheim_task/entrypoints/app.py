@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from alfheim_task.core.auth import AuthResolver
 from alfheim_task.core.database import DatabaseLifecycle, DatabaseManager
 from alfheim_task.core.errors import register_exception_handlers
+from alfheim_task.core.home_assistant import HomeAssistantClient, HttpxHomeAssistantClient
 from alfheim_task.core.settings import Settings, load_settings
 from alfheim_task.core.telemetry import TelemetryRuntime, configure_telemetry
 from alfheim_task.entrypoints.mcp import create_mcp_server
@@ -20,6 +21,12 @@ from alfheim_task.features.chores.api.router import router as chores_router
 from alfheim_task.features.chores.application.service import (
     ChoreServiceScope,
     build_database_chore_service_scope,
+)
+from alfheim_task.features.home_assistant.api.router import router as home_assistant_router
+from alfheim_task.features.home_assistant.application.service import (
+    CompletionCallbackDispatcher,
+    HomeAssistantServiceScope,
+    build_database_home_assistant_service_scope,
 )
 
 
@@ -46,6 +53,9 @@ def create_app(
     telemetry: TelemetryRuntime | None = None,
     register_otel_globals: bool | None = None,
     chore_service_scope: ChoreServiceScope | None = None,
+    home_assistant_service_scope: HomeAssistantServiceScope | None = None,
+    ha_client: HomeAssistantClient | None = None,
+    callback_dispatcher: CompletionCallbackDispatcher | None = None,
 ) -> FastAPI:
     """Create and configure the single ASGI service (FastAPI + mounted FastMCP)."""
     resolved_settings = settings or load_settings()
@@ -60,15 +70,41 @@ def create_app(
     )
     database_manager: DatabaseLifecycle = database or DatabaseManager(resolved_settings)
     auth_resolver = AuthResolver(resolved_settings)
+    resolved_ha_client: HomeAssistantClient = ha_client or HttpxHomeAssistantClient(
+        base_url=resolved_settings.ha_base_url,
+        api_token=resolved_settings.ha_api_token,
+        allowed_hosts=resolved_settings.parsed_ha_allowed_hosts,
+        timeout_seconds=resolved_settings.ha_callback_timeout_seconds,
+        max_retries=resolved_settings.ha_callback_max_retries,
+        tracer_provider=telemetry_runtime.tracer_provider,
+        meter_provider=telemetry_runtime.meter_provider,
+    )
+    resolved_ha_service_scope = (
+        home_assistant_service_scope
+        or build_database_home_assistant_service_scope(
+            database_manager,
+            tz_name=resolved_settings.tz,
+            ha_client=resolved_ha_client,
+            callback_enabled=resolved_settings.ha_callback_enabled,
+            allow_auto_create_rules=resolved_settings.ha_allow_auto_create_rules,
+            tracer_provider=telemetry_runtime.tracer_provider,
+            meter_provider=telemetry_runtime.meter_provider,
+        )
+    )
+    resolved_callback_dispatcher = callback_dispatcher or CompletionCallbackDispatcher(
+        resolved_ha_service_scope
+    )
     resolved_chore_service_scope = chore_service_scope or build_database_chore_service_scope(
         database_manager,
         tz_name=resolved_settings.tz,
+        on_chore_completed=resolved_callback_dispatcher.on_chore_completed,
     )
 
     mcp_server = create_mcp_server(
         resolved_settings,
         auth_resolver,
         chore_service_scope=resolved_chore_service_scope,
+        home_assistant_service_scope=resolved_ha_service_scope,
     )
     # Mount with internal path "/" so the final endpoint lives directly under MCP_MOUNT_PATH.
     mcp_app = mcp_server.http_app(path="/")
@@ -80,6 +116,9 @@ def create_app(
             try:
                 yield
             finally:
+                # Drain in-flight callbacks before closing HTTP/DB/telemetry resources.
+                await resolved_callback_dispatcher.drain()
+                await resolved_ha_client.aclose()
                 await database_manager.dispose()
                 telemetry_runtime.shutdown()
 
@@ -95,6 +134,9 @@ def create_app(
     app.state.telemetry = telemetry_runtime
     app.state.mcp = mcp_server
     app.state.chore_service_scope = resolved_chore_service_scope
+    app.state.home_assistant_service_scope = resolved_ha_service_scope
+    app.state.ha_client = resolved_ha_client
+    app.state.ha_callback_dispatcher = resolved_callback_dispatcher
 
     register_exception_handlers(app)
     telemetry_runtime.instrument_fastapi(app)
@@ -127,5 +169,6 @@ def create_app(
         )
 
     app.include_router(chores_router, prefix=resolved_settings.api_base_path)
+    app.include_router(home_assistant_router, prefix=resolved_settings.api_base_path)
     app.mount(resolved_settings.mcp_mount_path, mcp_app)
     return app

@@ -66,6 +66,7 @@ def _check_backend(versions: dict[str, Any], errors: list[str]) -> None:
     runtime_expectations: dict[str, str] = {
         "fastapi": backend_versions["fastapi"],
         "fastmcp": backend_versions["fastmcp"],
+        "httpx": backend_versions["httpx"],
         "sqlalchemy": backend_versions["sqlalchemy"],
         "alembic": backend_versions["alembic"],
         "psycopg": backend_versions["psycopg"],

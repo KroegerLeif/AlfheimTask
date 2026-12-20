@@ -213,6 +213,30 @@ class TestChoreService(unittest.IsolatedAsyncioTestCase):
                 ),
             )
 
+    async def test_complete_chore_invokes_hook_after_commit_and_isolates_errors(self) -> None:
+        observed: list[tuple[str, str]] = []
+
+        async def failing_hook(auth: AuthContext, result: object) -> None:
+            observed.append((auth.household_slug, auth.user_id))
+            raise RuntimeError("home assistant unreachable")
+
+        hooked_service = ChoreService(
+            self.repo,
+            tz_name="Europe/Berlin",
+            clock=self.clock,
+            on_chore_completed=failing_hook,
+        )
+        chore = await hooked_service.create_chore(
+            self.dobby_alice,
+            CreateChoreCommand(title="Empty vacuum bin"),
+        )
+        with self.assertLogs("alfheim_task.features.chores.application.service", level="ERROR"):
+            completed = await hooked_service.complete_chore(self.dobby_alice, chore.id)
+
+        self.assertEqual(completed.chore.status, ChoreStatus.COMPLETED)
+        self.assertEqual(completed.chore.completion_count, 1)
+        self.assertEqual(observed, [("dobby", "alice")])
+
 
 if __name__ == "__main__":
     unittest.main()
