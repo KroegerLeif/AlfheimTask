@@ -101,8 +101,19 @@ def _check_backend(versions: dict[str, Any], errors: list[str]) -> None:
             errors.append(f"backend/.python-version={pinned_python!r}, expected {python_ver!r}")
 
 
+_NPM_MAJOR_PATTERN = re.compile(r"^(?:[\^~]|>=)?([0-9]+)(?:\.[0-9]+){0,2}(?:\s|$)")
+
+
+def _extract_npm_major(spec: str | None) -> str | None:
+    if not spec:
+        return None
+    match = _NPM_MAJOR_PATTERN.match(spec.strip())
+    return match.group(1) if match else None
+
+
 def _check_frontend(versions: dict[str, Any], errors: list[str]) -> None:
     runtime = versions["runtime"]
+    frontend_versions = versions["frontend"]
     node_ver: str = runtime["node"]
     pnpm_ver: str = runtime["pnpm"]
 
@@ -123,6 +134,24 @@ def _check_frontend(versions: dict[str, Any], errors: list[str]) -> None:
         errors.append(
             f"frontend/package.json engines.node={engines_node!r}, expected '>={node_ver}'"
         )
+
+    deps: dict[str, str] = package_json.get("dependencies", {})
+    dev_deps: dict[str, str] = package_json.get("devDependencies", {})
+
+    dep_expectations: list[tuple[str, dict[str, str], str, str]] = [
+        ("dependencies", deps, "next", frontend_versions["next"]),
+        ("dependencies", deps, "react", frontend_versions["react"]),
+        ("dependencies", deps, "react-dom", frontend_versions["react"]),
+        ("dependencies", deps, "next-intl", frontend_versions["next_intl"]),
+        ("devDependencies", dev_deps, "typescript", frontend_versions["typescript"]),
+    ]
+    for section, mapping, pkg_name, expected_major in dep_expectations:
+        actual_spec = mapping.get(pkg_name)
+        if _extract_npm_major(actual_spec) != expected_major:
+            errors.append(
+                f"frontend/package.json {section}.{pkg_name}={actual_spec!r}, "
+                f"expected major {expected_major!r}"
+            )
 
 
 def _check_workflows(versions: dict[str, Any], errors: list[str]) -> None:

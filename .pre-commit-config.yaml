@@ -57,6 +57,20 @@ repos:
         pass_filenames: false
         files: ^frontend/
 
+      - id: frontend-test
+        name: frontend pnpm test
+        entry: pnpm --dir frontend run test
+        language: system
+        pass_filenames: false
+        files: ^frontend/
+
+      - id: openapi-contract-check
+        name: OpenAPI TypeScript contract check
+        entry: uv run --directory backend python ../scripts/sync_api_contract.py --check
+        language: system
+        pass_filenames: false
+        files: ^(backend/src/alfheim_task/(entrypoints/app|features/.*/api)/|frontend/src/shared/api/generated/|scripts/sync_api_contract\.py)
+
       - id: versions-check
         name: versions.toml consistency check
         entry: uv run --directory backend python ../scripts/check_versions.py
