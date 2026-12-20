@@ -1,0 +1,102 @@
+name: ${COMPOSE_PROJECT_NAME:-alfheim_task}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-alfheim_task}
+      POSTGRES_USER: ${POSTGRES_USER:-alfheim_task}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+      TZ: ${TZ:-Europe/Berlin}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - alfheim_task_net
+    security_opt:
+      - no-new-privileges:true
+
+  backend-migrate:
+    image: ${BACKEND_IMAGE:-ghcr.io/kroegerleif/alfheim-task-backend:latest}
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: ["alembic", "upgrade", "head"]
+    env_file:
+      - path: .env
+        required: false
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - alfheim_task_net
+    restart: "no"
+    init: true
+    security_opt:
+      - no-new-privileges:true
+
+  backend:
+    image: ${BACKEND_IMAGE:-ghcr.io/kroegerleif/alfheim-task-backend:latest}
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    depends_on:
+      postgres:
+        condition: service_healthy
+      backend-migrate:
+        condition: service_completed_successfully
+    networks:
+      - alfheim_task_net
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+
+  frontend:
+    image: ${FRONTEND_IMAGE:-ghcr.io/kroegerleif/alfheim-task-frontend:latest}
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        NEXT_PUBLIC_BASE_PATH: ${NEXT_PUBLIC_BASE_PATH:-}
+        NEXT_PUBLIC_BASE_URL: ${NEXT_PUBLIC_BASE_URL:-https://tasks.local}
+        NEXT_PUBLIC_DEFAULT_LOCALE: ${NEXT_PUBLIC_DEFAULT_LOCALE:-de}
+    # Pass only non-secret runtime settings so DB and Home Assistant credentials stay backend-only.
+    environment:
+      NODE_ENV: production
+      TZ: ${TZ:-Europe/Berlin}
+      INTERNAL_API_URL: ${INTERNAL_API_URL:-http://backend:8000}
+      API_BASE_PATH: ${API_BASE_PATH:-/api}
+      MCP_MOUNT_PATH: ${MCP_MOUNT_PATH:-/mcp}
+      HOUSEHOLD_SLUG: ${HOUSEHOLD_SLUG:-dobby}
+      AUTH_USER_HEADER: ${AUTH_USER_HEADER:-X-Forwarded-User}
+      AUTH_FALLBACK_USER_HEADER: ${AUTH_FALLBACK_USER_HEADER:-X-Auth-Request-User}
+      NEXT_PUBLIC_BASE_URL: ${NEXT_PUBLIC_BASE_URL:-https://tasks.local}
+      NEXT_PUBLIC_BASE_PATH: ${NEXT_PUBLIC_BASE_PATH:-}
+      NEXT_PUBLIC_DEFAULT_LOCALE: ${NEXT_PUBLIC_DEFAULT_LOCALE:-de}
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - alfheim_task_net
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  postgres_data:
+
+networks:
+  alfheim_task_net:
+    name: ${DOCKER_NETWORK:-alfheim_task_net}
+    driver: bridge
