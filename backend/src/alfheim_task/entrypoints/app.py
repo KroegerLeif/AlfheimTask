@@ -16,6 +16,11 @@ from alfheim_task.core.errors import register_exception_handlers
 from alfheim_task.core.settings import Settings, load_settings
 from alfheim_task.core.telemetry import TelemetryRuntime, configure_telemetry
 from alfheim_task.entrypoints.mcp import create_mcp_server
+from alfheim_task.features.chores.api.router import router as chores_router
+from alfheim_task.features.chores.application.service import (
+    ChoreServiceScope,
+    build_database_chore_service_scope,
+)
 
 
 class HealthResponse(BaseModel):
@@ -40,6 +45,7 @@ def create_app(
     database: DatabaseLifecycle | None = None,
     telemetry: TelemetryRuntime | None = None,
     register_otel_globals: bool | None = None,
+    chore_service_scope: ChoreServiceScope | None = None,
 ) -> FastAPI:
     """Create and configure the single ASGI service (FastAPI + mounted FastMCP)."""
     resolved_settings = settings or load_settings()
@@ -54,8 +60,16 @@ def create_app(
     )
     database_manager: DatabaseLifecycle = database or DatabaseManager(resolved_settings)
     auth_resolver = AuthResolver(resolved_settings)
+    resolved_chore_service_scope = chore_service_scope or build_database_chore_service_scope(
+        database_manager,
+        tz_name=resolved_settings.tz,
+    )
 
-    mcp_server = create_mcp_server(resolved_settings, auth_resolver)
+    mcp_server = create_mcp_server(
+        resolved_settings,
+        auth_resolver,
+        chore_service_scope=resolved_chore_service_scope,
+    )
     # Mount with internal path "/" so the final endpoint lives directly under MCP_MOUNT_PATH.
     mcp_app = mcp_server.http_app(path="/")
 
@@ -80,6 +94,7 @@ def create_app(
     app.state.auth_resolver = auth_resolver
     app.state.telemetry = telemetry_runtime
     app.state.mcp = mcp_server
+    app.state.chore_service_scope = resolved_chore_service_scope
 
     register_exception_handlers(app)
     telemetry_runtime.instrument_fastapi(app)
@@ -111,5 +126,6 @@ def create_app(
             content=payload.model_dump(),
         )
 
+    app.include_router(chores_router, prefix=resolved_settings.api_base_path)
     app.mount(resolved_settings.mcp_mount_path, mcp_app)
     return app
