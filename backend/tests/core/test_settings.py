@@ -104,6 +104,61 @@ class TestSettings(unittest.TestCase):
         with self.assertRaises(ValidationError):
             Settings(_env_file=None, tz="   ")  # type: ignore[call-arg]
 
+    def test_validates_home_assistant_production_secrets_and_url(self) -> None:
+        with self.assertRaises(ValidationError) as ctx:
+            Settings(  # type: ignore[call-arg]
+                _env_file=None,
+                app_env="production",
+                dev_auth_bypass=False,
+                ha_webhook_secret="change-me",
+            )
+        self.assertIn("HA_WEBHOOK_SECRET", str(ctx.exception))
+
+        with self.assertRaises(ValidationError) as ctx:
+            Settings(  # type: ignore[call-arg]
+                _env_file=None,
+                app_env="production",
+                dev_auth_bypass=False,
+                ha_webhook_secret="strong-webhook-secret",
+                ha_callback_enabled=True,
+                ha_api_token="change-me",
+            )
+        self.assertIn("HA_API_TOKEN", str(ctx.exception))
+
+        prod_valid = Settings(  # type: ignore[call-arg]
+            _env_file=None,
+            app_env="production",
+            dev_auth_bypass=False,
+            ha_webhook_secret="strong-webhook-secret",
+            ha_callback_enabled=True,
+            ha_api_token="strong-ha-token",
+            ha_base_url="http://192.168.10.20:8123/",
+        )
+        self.assertEqual(prod_valid.ha_base_url, "http://192.168.10.20:8123")
+
+    def test_validates_home_assistant_ssrf_and_allowlist(self) -> None:
+        with self.assertRaises(ValidationError):
+            Settings(  # type: ignore[call-arg]
+                _env_file=None,
+                ha_base_url="https://example.com:8123",
+            )
+
+        with self.assertRaises(ValidationError):
+            Settings(  # type: ignore[call-arg]
+                _env_file=None,
+                ha_base_url="http://169.254.169.254/latest",
+            )
+
+        allowed = Settings(  # type: ignore[call-arg]
+            _env_file=None,
+            ha_base_url="https://ha.my-proxmox.example",
+            ha_allowed_hosts="ha.my-proxmox.example, homeassistant.local",
+        )
+        self.assertEqual(
+            allowed.parsed_ha_allowed_hosts,
+            ("ha.my-proxmox.example", "homeassistant.local"),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
