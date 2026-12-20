@@ -169,6 +169,7 @@
     "dryRunResultLabel": "Predicted action: {prediction}",
     "toggleRuleLabel": "Enable or pause rule",
     "deleteRuleConfirm": "Delete this automation rule?",
+    "confirmDeleteButton": "Confirm Delete",
     "callbackLabel": "Completion callback",
     "callbackNone": "No callback",
     "callbackWebhook": "Webhook: {id}",

@@ -15,7 +15,6 @@ import {
   Trash2,
 } from "lucide-react";
 
-import type { SerializedLoadError } from "@/features/chores/components/ChoreBoardView";
 import {
   createAutomationRule,
   deleteAutomationRule,
@@ -31,7 +30,7 @@ import {
 } from "@/features/home-assistant/api/homeAssistantAdapter";
 import { RuleEditorModal } from "@/features/home-assistant/components/RuleEditorModal";
 import { createBrowserApiClient } from "@/shared/api/client";
-import { ApiClientError } from "@/shared/api/errors";
+import { ApiClientError, type SerializedLoadError } from "@/shared/api/errors";
 import { Button } from "@/shared/ui/Button";
 import { Card } from "@/shared/ui/Card";
 import { StatusBadge, type BadgeTone } from "@/shared/ui/Chip";
@@ -61,6 +60,7 @@ export function AutomationsView({
   const [loadError, setLoadError] = useState<SerializedLoadError | null>(initialError);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [busyRuleId, setBusyRuleId] = useState<string | null>(null);
+  const [confirmDeleteRuleId, setConfirmDeleteRuleId] = useState<string | null>(null);
   const [dryRunResults, setDryRunResults] = useState<Record<string, AutomationRuleTestResult>>({});
   const [copiedMcp, setCopiedMcp] = useState(false);
 
@@ -134,6 +134,7 @@ export function AutomationsView({
     try {
       await deleteAutomationRule(apiClient, rule.id);
       setRules((prev) => prev.filter((item) => item.id !== rule.id));
+      setConfirmDeleteRuleId((prev) => (prev === rule.id ? null : prev));
       setLoadError(null);
     } catch (err) {
       if (err instanceof ApiClientError) {
@@ -289,6 +290,7 @@ export function AutomationsView({
               {rules.map((rule) => {
                 const dryRun = dryRunResults[rule.id];
                 const isBusy = busyRuleId === rule.id;
+                const isConfirmingDelete = confirmDeleteRuleId === rule.id;
                 const callbackText =
                   rule.callback.type === "webhook" && rule.callback.webhook_id
                     ? tHa("callbackWebhook", { id: rule.callback.webhook_id })
@@ -356,6 +358,7 @@ export function AutomationsView({
                           aria-label={tCommon("edit")}
                           disabled={isBusy}
                           onClick={() => {
+                            setConfirmDeleteRuleId(null);
                             setEditingRule(rule);
                             setEditorOpen(true);
                           }}
@@ -368,12 +371,43 @@ export function AutomationsView({
                           className="w-[44px] h-[44px]"
                           aria-label={tCommon("delete")}
                           disabled={isBusy}
-                          onClick={() => void handleDeleteRule(rule)}
+                          onClick={() =>
+                            setConfirmDeleteRuleId((prev) => (prev === rule.id ? null : rule.id))
+                          }
                         >
                           <Trash2 className="w-4 h-4" aria-hidden="true" />
                         </Button>
                       </div>
                     </div>
+
+                    {isConfirmingDelete ? (
+                      <div
+                        role="alert"
+                        className="rounded-[12px] bg-error-container/70 border border-error/40 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-[14px]"
+                      >
+                        <span className="font-medium text-on-error-container">
+                          {tHa("deleteRuleConfirm")}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            variant="secondary"
+                            size="md"
+                            disabled={isBusy}
+                            onClick={() => setConfirmDeleteRuleId(null)}
+                          >
+                            {tCommon("cancel")}
+                          </Button>
+                          <Button
+                            variant="danger"
+                            size="md"
+                            disabled={isBusy}
+                            onClick={() => void handleDeleteRule(rule)}
+                          >
+                            {tHa("confirmDeleteButton")}
+                          </Button>
+                        </div>
+                      </div>
+                    ) : null}
 
                     {dryRun ? (
                       <div className="rounded-[12px] bg-surface-container-high border border-outline-variant px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[13px]">

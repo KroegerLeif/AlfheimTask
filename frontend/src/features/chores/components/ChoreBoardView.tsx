@@ -23,17 +23,11 @@ import {
 import { ChoreCard } from "@/features/chores/components/ChoreCard";
 import { ChoreEditorModal } from "@/features/chores/components/ChoreEditorModal";
 import { createBrowserApiClient } from "@/shared/api/client";
-import { ApiClientError, type ApiErrorKind } from "@/shared/api/errors";
+import { ApiClientError, type SerializedLoadError } from "@/shared/api/errors";
 import { Button } from "@/shared/ui/Button";
 import { Card } from "@/shared/ui/Card";
 import { FilterChip, StatusBadge } from "@/shared/ui/Chip";
 import { StatusBanner } from "@/shared/ui/StatusBanner";
-
-export interface SerializedLoadError {
-  kind: ApiErrorKind;
-  message: string;
-  code: string;
-}
 
 export interface ChoreBoardViewProps {
   initialChores: Chore[];
