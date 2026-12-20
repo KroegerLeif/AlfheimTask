@@ -11,6 +11,8 @@ from alfheim_task.core.auth import AuthContext, AuthResolver
 from alfheim_task.core.settings import Settings
 from alfheim_task.features.chores.application.service import ChoreServiceScope
 from alfheim_task.features.chores.mcp.tools import register_chore_tools
+from alfheim_task.features.home_assistant.application.service import HomeAssistantServiceScope
+from alfheim_task.features.home_assistant.mcp.tools import register_home_assistant_tools
 
 
 def _proxy_headers(settings: Settings) -> dict[str, str]:
@@ -32,6 +34,7 @@ def create_mcp_server(
     auth_resolver: AuthResolver,
     *,
     chore_service_scope: ChoreServiceScope | None = None,
+    home_assistant_service_scope: HomeAssistantServiceScope | None = None,
 ) -> FastMCP:
     """Create the mounted FastMCP server backed by shared core infrastructure."""
     mcp = FastMCP(name=settings.otel_service_name, version=settings.app_version)
@@ -59,6 +62,15 @@ def create_mcp_server(
             settings=settings,
             auth_resolver=auth_resolver,
             service_scope=chore_service_scope,
+            resolve_auth=resolve_mcp_auth_context,
+        )
+
+    if home_assistant_service_scope is not None:
+        register_home_assistant_tools(
+            mcp,
+            settings=settings,
+            auth_resolver=auth_resolver,
+            service_scope=home_assistant_service_scope,
             resolve_auth=resolve_mcp_auth_context,
         )
 
