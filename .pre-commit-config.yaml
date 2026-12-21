@@ -76,4 +76,4 @@ repos:
         entry: uv run --directory backend python ../scripts/check_versions.py
         language: system
         pass_filenames: false
-        files: ^(versions\.toml|backend/pyproject\.toml|backend/\.python-version|frontend/package\.json|\.github/workflows/.*\.ya?ml|backend/Dockerfile|frontend/Dockerfile)$
+        files: ^(versions\.toml|backend/pyproject\.toml|backend/\.python-version|frontend/package\.json|\.github/workflows/.*\.ya?ml|backend/Dockerfile|frontend/Dockerfile|compose\.yaml)$

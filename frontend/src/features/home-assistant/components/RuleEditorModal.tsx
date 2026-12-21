@@ -3,12 +3,12 @@
 import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 
-import type { ChorePriority } from "@/features/chores/api/choresAdapter";
 import type {
   AutomationRule,
   AutomationRuleCreate,
   AutomationRuleUpdate,
   CallbackType,
+  ChorePriority,
   OutboundCallbackInput,
   TriggerAction,
 } from "@/features/home-assistant/api/homeAssistantAdapter";

@@ -1,11 +1,8 @@
 import { headers } from "next/headers";
 
 import { listChores, type Chore } from "@/features/chores/api/choresAdapter";
-import {
-  ChoreBoardView,
-  type SerializedLoadError,
-} from "@/features/chores/components/ChoreBoardView";
-import { ApiClientError } from "@/shared/api/errors";
+import { ChoreBoardView } from "@/features/chores/components/ChoreBoardView";
+import { ApiClientError, type SerializedLoadError } from "@/shared/api/errors";
 import { createServerApiClient, extractForwardedAuthHeaders } from "@/shared/api/serverClient";
 import { getServerRuntimeEnv } from "@/shared/config/env";
 

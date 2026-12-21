@@ -11,6 +11,7 @@ export type WebhookEvent = components["schemas"]["WebhookEventResponse"];
 export type WebhookEventList = components["schemas"]["WebhookEventListResponse"];
 export type TriggerAction = components["schemas"]["TriggerAction"];
 export type CallbackType = components["schemas"]["CallbackType"];
+export type ChorePriority = components["schemas"]["ChorePriority"];
 export type OutboundCallbackInput = components["schemas"]["OutboundCallbackInput"];
 
 export async function listAutomationRules(

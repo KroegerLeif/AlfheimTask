@@ -169,6 +169,7 @@
     "dryRunResultLabel": "Vorhersage: {prediction}",
     "toggleRuleLabel": "Regel aktivieren oder pausieren",
     "deleteRuleConfirm": "Regel wirklich löschen?",
+    "confirmDeleteButton": "Endgültig löschen",
     "callbackLabel": "Rückmeldung",
     "callbackNone": "Keine Rückmeldung",
     "callbackWebhook": "Webhook: {id}",

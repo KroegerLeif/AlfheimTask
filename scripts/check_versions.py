@@ -211,6 +211,7 @@ def _check_workflows(versions: dict[str, Any], errors: list[str]) -> None:
 
 def _check_dockerfiles(versions: dict[str, Any], errors: list[str]) -> None:
     docker = versions.get("docker", {})
+    uv_ver: str | None = versions.get("runtime", {}).get("uv")
     dockerfile_expectations = [
         (REPO_ROOT / "backend" / "Dockerfile", docker.get("python_image")),
         (REPO_ROOT / "frontend" / "Dockerfile", docker.get("node_image")),
@@ -223,6 +224,28 @@ def _check_dockerfiles(versions: dict[str, Any], errors: list[str]) -> None:
             errors.append(
                 f"{path.relative_to(REPO_ROOT)} does not reference base image {expected_image!r}"
             )
+        if path.parent.name == "backend" and uv_ver:
+            expected_uv_ref = f"ghcr.io/astral-sh/uv:{uv_ver}"
+            if expected_uv_ref not in content:
+                errors.append(
+                    f"{path.relative_to(REPO_ROOT)} does not reference uv image {expected_uv_ref!r}"
+                )
+
+
+def _check_compose(versions: dict[str, Any], errors: list[str]) -> None:
+    compose_path = REPO_ROOT / "compose.yaml"
+    if not compose_path.is_file():
+        return
+    docker = versions.get("docker", {})
+    content = compose_path.read_text(encoding="utf-8")
+
+    postgres_image = docker.get("postgres_image")
+    if postgres_image and f"image: {postgres_image}" not in content:
+        errors.append(f"compose.yaml does not reference database image {postgres_image!r}")
+
+    network_name = docker.get("network_name")
+    if network_name and network_name not in content:
+        errors.append(f"compose.yaml does not reference Docker network {network_name!r}")
 
 
 def main() -> int:
@@ -233,6 +256,7 @@ def main() -> int:
     _check_frontend(versions, errors)
     _check_workflows(versions, errors)
     _check_dockerfiles(versions, errors)
+    _check_compose(versions, errors)
 
     if errors:
         print("Version alignment check FAILED:", file=sys.stderr)

@@ -8,6 +8,12 @@ export type ApiErrorKind =
   | "conflict"
   | "server";
 
+export interface SerializedLoadError {
+  kind: ApiErrorKind;
+  message: string;
+  code: string;
+}
+
 export interface BackendErrorEnvelope {
   error?: {
     code?: string;

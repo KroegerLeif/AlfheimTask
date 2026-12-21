@@ -126,7 +126,7 @@ jobs:
       - name: Report placeholder skip when Dockerfiles are absent
         if: needs.release-notes.outputs.has_backend_dockerfile != 'true' && needs.release-notes.outputs.has_frontend_dockerfile != 'true'
         run: |
-          echo "Skipping GHCR image build/publish: backend/Dockerfile and frontend/Dockerfile do not exist yet (planned for Phase 7)." >> "$GITHUB_STEP_SUMMARY"
+          echo "Skipping GHCR image build/publish: backend/Dockerfile and frontend/Dockerfile do not exist yet." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Checkout repository
         if: needs.release-notes.outputs.has_backend_dockerfile == 'true' || needs.release-notes.outputs.has_frontend_dockerfile == 'true'
@@ -164,8 +164,8 @@ jobs:
           push: true
           tags: ${{ steps.backend-meta.outputs.tags }}
           labels: ${{ steps.backend-meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
 
       - name: Compute frontend image metadata
         if: needs.release-notes.outputs.has_frontend_dockerfile == 'true'
@@ -187,5 +187,5 @@ jobs:
           push: true
           tags: ${{ steps.frontend-meta.outputs.tags }}
           labels: ${{ steps.frontend-meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend

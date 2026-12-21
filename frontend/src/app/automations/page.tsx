@@ -1,4 +1,3 @@
-import type { SerializedLoadError } from "@/features/chores/components/ChoreBoardView";
 import {
   listAutomationRules,
   listWebhookEvents,
@@ -6,7 +5,7 @@ import {
   type WebhookEvent,
 } from "@/features/home-assistant/api/homeAssistantAdapter";
 import { AutomationsView } from "@/features/home-assistant/components/AutomationsView";
-import { ApiClientError } from "@/shared/api/errors";
+import { ApiClientError, type SerializedLoadError } from "@/shared/api/errors";
 import { createServerApiClient } from "@/shared/api/serverClient";
 import { getServerRuntimeEnv } from "@/shared/config/env";
 import { buildPublicEndpointUrl } from "@/shared/config/routing";
