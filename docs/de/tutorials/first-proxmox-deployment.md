@@ -12,6 +12,25 @@ Dieses Tutorial führt Schritt für Schritt durch die erste Bereitstellung von A
 - Zugriff auf die privaten GHCR-Images (`ghcr.io/kroegerleif/alfheim-task-backend` und `ghcr.io/kroegerleif/alfheim-task-frontend`) oder ein lokaler Checkout zum Bauen auf dem Host.
 - Ein lokaler HTTPS-Reverse-Proxy (z. B. Caddy, Nginx oder Traefik), der TLS terminiert und einen authentifizierten Benutzer-Header (`X-Forwarded-User` oder `X-Auth-Request-User`) setzt.
 
+## Erforderliche Eingaben zum Start
+
+Vor `docker compose up -d` müssen die Pflichtwerte in `.env` gesetzt werden. Vorgebaute GHCR-Images können direkt gepullt werden, sobald `main` veröffentlicht wurde (vor dem ersten Release alternativ lokal mit `docker compose build` bauen).
+
+| Variable | Pflicht? | Standard / Beispiel | Hinweis |
+| --- | --- | --- | --- |
+| `APP_ENV` | Pflicht | `production` | Aktiviert strikte Prüfungen für Auth-Bypass und Geheimnisse. |
+| `POSTGRES_PASSWORD` | Pflicht | *(starkes Passwort erzeugen)* | Passwort für den mitgelieferten `postgres:17-alpine`-Dienst. |
+| `DATABASE_URL` | Pflicht | `postgresql+psycopg://alfheim_task:<passwort>@postgres:5432/alfheim_task` | Muss zu `POSTGRES_USER`, `POSTGRES_PASSWORD` und `POSTGRES_DB` passen. |
+| `HA_WEBHOOK_SECRET` | Pflicht | *(starkes Geheimnis erzeugen)* | Das Backend verweigert bei `production` leere Werte oder `change-me`. |
+| `HOUSEHOLD_SLUG` | Pflicht | `dobby` | Kleinbuchstaben-Kennung für den eigenen Haushalt. |
+| `NEXT_PUBLIC_BASE_URL` | Pflicht | `https://tasks.local` | Externe LAN/VPN-HTTPS-Adresse deines Reverse-Proxys. |
+| `TZ` | Optional | `Europe/Berlin` | Über `ZoneInfo` validiert; steuert Wiederholungsregeln. |
+| `BACKEND_IMAGE` / `FRONTEND_IMAGE` | Optional | `ghcr.io/kroegerleif/alfheim-task-*:latest` | Direkt von GHCR pullbar nach Release auf `main`; in Produktion auf ein Release-Tag (z. B. `:v1.0.0`) pinnen. |
+| `NEXT_PUBLIC_BASE_PATH` | Optional | *(leer)* | Leer lassen für Subdomain-Betrieb; für Unterpfad (z. B. `/tasks`) setzen und `docker compose build frontend` ausführen. |
+| `NEXT_PUBLIC_DEFAULT_LOCALE` | Optional | `de` | Sprache der Oberfläche (`de` oder `en`); übersetzt nie Aufgabeninhalte. |
+| `OTEL_ENABLED` / `OTEL_EXPORTER_OTLP_ENDPOINT` | Optional | `true` / `http://otel-collector:4318` | Auf `OTEL_ENABLED=false` setzen, falls noch kein OTLP-Collector läuft. |
+| `HA_CALLBACK_ENABLED` / `HA_API_TOKEN` | Optional | `false` / *(ungenutzt bei false)* | Echten Home-Assistant-Token nur setzen, wenn ausgehende Callbacks aktiviert werden. |
+
 ## Schritt 1: Verzeichnis vorbereiten
 
 Repository auf dem Proxmox-Docker-Host klonen (oder `compose.yaml` und `.env.example` nach `/opt/alfheim-task` kopieren):

@@ -10,6 +10,25 @@ This tutorial walks through deploying AlfheimTask for the first time on a Proxmo
 - Access to the private GHCR container images (`ghcr.io/kroegerleif/alfheim-task-backend` and `ghcr.io/kroegerleif/alfheim-task-frontend`), or a local checkout to build images on the host.
 - A local HTTPS reverse proxy (such as Caddy, Nginx, or Traefik) that terminates TLS and injects an authenticated user header (`X-Forwarded-User` or `X-Auth-Request-User`).
 
+## Required Inputs to Start
+
+Before running `docker compose up -d`, supply the required values in `.env`. Prebuilt GHCR images can be pulled directly once `main` is released (or built locally via `docker compose build` before the first release).
+
+| Variable | Required? | Default / Example | Notes |
+| --- | --- | --- | --- |
+| `APP_ENV` | Required | `production` | Enables strict auth-bypass and secret validation. |
+| `POSTGRES_PASSWORD` | Required | *(generate strong secret)* | Used by the bundled `postgres:17-alpine` service. |
+| `DATABASE_URL` | Required | `postgresql+psycopg://alfheim_task:<password>@postgres:5432/alfheim_task` | Must match `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB`. |
+| `HA_WEBHOOK_SECRET` | Required | *(generate strong secret)* | Backend refuses startup in `production` if blank or `change-me`. |
+| `HOUSEHOLD_SLUG` | Required | `dobby` | Lowercase identifier scoping your household's data. |
+| `NEXT_PUBLIC_BASE_URL` | Required | `https://tasks.local` | External LAN/VPN HTTPS origin of your reverse proxy. |
+| `TZ` | Optional | `Europe/Berlin` | Validated via `ZoneInfo`; controls recurrence scheduling. |
+| `BACKEND_IMAGE` / `FRONTEND_IMAGE` | Optional | `ghcr.io/kroegerleif/alfheim-task-*:latest` | Pullable from GHCR once released on `main`; pin a release tag (e.g. `:v1.0.0`) in production. |
+| `NEXT_PUBLIC_BASE_PATH` | Optional | *(empty)* | Leave empty for subdomain deployments; set (e.g. `/tasks`) and run `docker compose build frontend` for subpath hosting. |
+| `NEXT_PUBLIC_DEFAULT_LOCALE` | Optional | `de` | UI chrome language (`de` or `en`); never translates chores. |
+| `OTEL_ENABLED` / `OTEL_EXPORTER_OTLP_ENDPOINT` | Optional | `true` / `http://otel-collector:4318` | Set `OTEL_ENABLED=false` if no OTLP collector is running yet. |
+| `HA_CALLBACK_ENABLED` / `HA_API_TOKEN` | Optional | `false` / *(unused while false)* | Set a real Home Assistant token only when enabling outbound callbacks. |
+
 ## Step 1: Prepare the Deployment Directory
 
 On your Proxmox Docker host, clone the repository (or copy `compose.yaml` and `.env.example` into `/opt/alfheim-task`):

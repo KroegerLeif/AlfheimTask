@@ -34,6 +34,7 @@ tasks.local {
             copy_headers Remote-User>X-Forwarded-User
         }
         reverse_proxy backend:8000 {
+            header_up -X-Auth-Request-User
             flush_interval -1
         }
     }
@@ -44,7 +45,9 @@ tasks.local {
             uri /api/authz/forward-auth
             copy_headers Remote-User>X-Forwarded-User
         }
-        reverse_proxy frontend:3000
+        reverse_proxy frontend:3000 {
+            header_up -X-Auth-Request-User
+        }
     }
 }
 ```
@@ -57,10 +60,15 @@ Requires rebuilding the frontend image with `NEXT_PUBLIC_BASE_PATH=/tasks` in `.
 home.local {
     handle_path /tasks/api/home-assistant/webhooks/trigger {
         @lan remote_ip 192.168.0.0/16 10.0.0.0/8 172.16.0.0/12
-        reverse_proxy @lan backend:8000 {
+        handle @lan {
             rewrite * /api/home-assistant/webhooks/trigger
-            header_up -X-Forwarded-User
-            header_up -X-Auth-Request-User
+            reverse_proxy backend:8000 {
+                header_up -X-Forwarded-User
+                header_up -X-Auth-Request-User
+            }
+        }
+        handle {
+            respond 403
         }
     }
 
@@ -69,8 +77,9 @@ home.local {
             uri /api/authz/forward-auth
             copy_headers Remote-User>X-Forwarded-User
         }
+        rewrite * /mcp{path}
         reverse_proxy backend:8000 {
-            rewrite * /mcp{uri}
+            header_up -X-Auth-Request-User
             flush_interval -1
         }
     }
@@ -80,7 +89,9 @@ home.local {
             uri /api/authz/forward-auth
             copy_headers Remote-User>X-Forwarded-User
         }
-        reverse_proxy frontend:3000
+        reverse_proxy frontend:3000 {
+            header_up -X-Auth-Request-User
+        }
     }
 }
 ```
