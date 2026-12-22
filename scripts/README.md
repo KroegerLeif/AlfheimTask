@@ -17,3 +17,22 @@ Repository automation and verification helpers live here.
   ```sh
   uv run --no-project --python 3.13 python scripts/check_versions.py
   ```
+- **`scripts/proxmox-install.sh`** — Provision an unprivileged Debian 12 LXC (`nesting=1,keyctl=1`) on Proxmox VE, install Docker Engine + Compose v2, configure and validate `.env` (`0600`, production secret and `DEV_AUTH_BYPASS` guardrails), deploy `compose.yaml` on `alfheim_task_net` with zero exposed host ports, and run internal `/health`, `/ready`, and `/api/status` checks.
+  - Standalone one-liner on a Proxmox VE host (defaults to `--ref main` and DHCP):
+    ```sh
+    curl -fsSL https://raw.githubusercontent.com/KroegerLeif/AlfheimTask/main/scripts/proxmox-install.sh | bash
+    ```
+  - Static IPv4 example (CIDR + gateway, optional DNS/VLAN):
+    ```sh
+    curl -fsSL https://raw.githubusercontent.com/KroegerLeif/AlfheimTask/main/scripts/proxmox-install.sh | bash -s -- \
+      --ip-mode static --ip 192.168.10.50/24 --gateway 192.168.10.1 --dns 192.168.10.1
+    ```
+  - Preview without modifying Proxmox (`--dry-run`) or validate an existing `.env` (`--validate-env`):
+    ```sh
+    bash scripts/proxmox-install.sh --dry-run --non-interactive
+    bash scripts/proxmox-install.sh --validate-env /path/to/.env
+    ```
+- **`scripts/test_proxmox_install.sh`** — Offline verification suite testing `proxmox-install.sh` syntax, DHCP/static IP validation, `0600` `.env` permissions, production guardrail rejections, and `--dry-run` / piped execution without requiring a Proxmox host:
+  ```sh
+  bash scripts/test_proxmox_install.sh
+  ```

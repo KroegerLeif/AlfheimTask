@@ -29,6 +29,43 @@ Before running `docker compose up -d`, supply the required values in `.env`. Pre
 | `OTEL_ENABLED` / `OTEL_EXPORTER_OTLP_ENDPOINT` | Optional | `true` / `http://otel-collector:4318` | Set `OTEL_ENABLED=false` if no OTLP collector is running yet. |
 | `HA_CALLBACK_ENABLED` / `HA_API_TOKEN` | Optional | `false` / *(unused while false)* | Set a real Home Assistant token only when enabling outbound callbacks. |
 
+## Automated Installation on Proxmox VE (Recommended)
+
+Run [`scripts/proxmox-install.sh`](../../../scripts/proxmox-install.sh) directly on your Proxmox VE host (as `root`) to provision an unprivileged Debian 12 LXC (`nesting=1,keyctl=1`), install Docker Engine + Compose v2, generate and validate a `0600` `.env` file, start `compose.yaml` on `alfheim_task_net` with zero exposed host ports, and verify `/health`, `/ready`, and `/api/status` automatically.
+
+### Option A: Automatic DHCP (Default)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/KroegerLeif/AlfheimTask/main/scripts/proxmox-install.sh | bash
+```
+
+If `--ip-mode` and `--ip` are omitted, the installer defaults to `ip=dhcp` and reports the assigned LAN IPv4 address once the container boots.
+
+### Option B: Explicit Static IPv4 (CIDR + Gateway)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/KroegerLeif/AlfheimTask/main/scripts/proxmox-install.sh | bash -s -- \
+  --ip-mode static \
+  --ip 192.168.10.50/24 \
+  --gateway 192.168.10.1 \
+  --dns 192.168.10.1
+```
+
+Key flags:
+- `--ctid`, `--hostname`, `--cores`, `--memory`, `--disk`, `--storage`, `--bridge`, `--vlan`: override LXC sizing and placement.
+- `--ref <branch-or-tag>` (default `main`) and `--image-tag <tag>` (default `latest`): pin a specific release tag (e.g. `v1.0.0`).
+- `--build-local`: clone the repository inside the LXC and run `docker compose build` instead of pulling GHCR images (useful for pre-release testing on `dev` or custom `NEXT_PUBLIC_BASE_PATH` subpaths).
+- `--ghcr-user <user>` and `--ghcr-token-env <VAR>`: optional fallback if pulling private GHCR packages (default pulls public GHCR images unauthenticated).
+- `--dry-run`: validate IP and `.env` inputs and print the exact `pct create` and post-install verification plan without touching Proxmox.
+
+After the script confirms `/health`, `/ready`, and `/api/status` inside `alfheim_task_net`, jump straight to [Step 6: Connect Your Local HTTPS Reverse Proxy](#step-6-connect-your-local-https-reverse-proxy).
+
+---
+
+## Manual Deployment Steps
+
+If you already manage a Proxmox VM/LXC with Docker installed, follow the manual steps below.
+
 ## Step 1: Prepare the Deployment Directory
 
 On your Proxmox Docker host, clone the repository (or copy `compose.yaml` and `.env.example` into `/opt/alfheim-task`):
