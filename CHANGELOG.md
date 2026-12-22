@@ -9,6 +9,8 @@ squash-merges into `main` and container images are published.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-22
+
 ### Added
 - Encrypted UI configuration for Home Assistant integration settings (`HA_BASE_URL`, `HA_API_TOKEN`, `HA_CALLBACK_ENABLED`, `HA_WEBHOOK_SECRET`) stored at rest in PostgreSQL (`ha_integration_settings`, reversible Alembic migration `20261222_0003`) using HKDF-SHA256 + AES-256-GCM keyed by `APP_ENCRYPTION_KEY`, with per-field DB-over-`.env` precedence, write-only masked UI inputs, SSRF guardrails, and immediate runtime effect without container restarts.
 - Offline mock-Proxmox test coverage in `scripts/test_proxmox_install.sh` verifying local-first Debian 12 template reuse and clean `stdout` isolation during `pveam` downloads.
