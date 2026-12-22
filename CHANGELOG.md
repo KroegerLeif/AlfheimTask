@@ -9,6 +9,17 @@ squash-merges into `main` and container images are published.
 
 ## [Unreleased]
 
+### Added
+- Encrypted UI configuration for Home Assistant integration settings (`HA_BASE_URL`, `HA_API_TOKEN`, `HA_CALLBACK_ENABLED`, `HA_WEBHOOK_SECRET`) stored at rest in PostgreSQL (`ha_integration_settings`, reversible Alembic migration `20261222_0003`) using HKDF-SHA256 + AES-256-GCM keyed by `APP_ENCRYPTION_KEY`, with per-field DB-over-`.env` precedence, write-only masked UI inputs, SSRF guardrails, and immediate runtime effect without container restarts.
+- Offline mock-Proxmox test coverage in `scripts/test_proxmox_install.sh` verifying local-first Debian 12 template reuse and clean `stdout` isolation during `pveam` downloads.
+
+### Changed
+- Simplified `scripts/proxmox-install.sh` interactive setup to an express flow with safe defaults (`OTEL_ENABLED=false`, `HA_CALLBACK_ENABLED=false`, auto-generated `POSTGRES_PASSWORD` and `APP_ENCRYPTION_KEY`), gating optional advanced prompts behind a single opt-in confirmation.
+- Allowed blank `HA_WEBHOOK_SECRET` in `.env` for zero-Home-Assistant production installs while continuing to reject literal `"change-me"` placeholders and returning `503` on unconfigured inbound webhooks; allowed blank `APP_ENCRYPTION_KEY` in `.env`-only deployments while failing closed (`503`) on encrypted secret writes.
+
+### Fixed
+- Fixed Proxmox LXC provisioning failure (`ostemplate: value may only be 255 characters long`) in `scripts/proxmox-install.sh` by routing `log_info` and `pveam` output to `stderr`, checking local template storage before downloading, and validating the resolved template identifier prior to `pct create`.
+
 ## [0.1.0] - 2026-12-22
 
 ### Added

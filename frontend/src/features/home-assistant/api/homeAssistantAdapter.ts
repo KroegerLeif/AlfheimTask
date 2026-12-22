@@ -9,6 +9,9 @@ export type AutomationRuleTestRequest = components["schemas"]["AutomationRuleTes
 export type AutomationRuleTestResult = components["schemas"]["AutomationRuleTestResponse"];
 export type WebhookEvent = components["schemas"]["WebhookEventResponse"];
 export type WebhookEventList = components["schemas"]["WebhookEventListResponse"];
+export type HomeAssistantSettings = components["schemas"]["HomeAssistantSettingsResponse"];
+export type HomeAssistantSettingsUpdate =
+  components["schemas"]["HomeAssistantSettingsUpdateRequest"];
 export type TriggerAction = components["schemas"]["TriggerAction"];
 export type CallbackType = components["schemas"]["CallbackType"];
 export type ChorePriority = components["schemas"]["ChorePriority"];
@@ -84,6 +87,23 @@ export async function listWebhookEvents(
   return unwrapApiResponse(
     client.GET("/api/home-assistant/events", {
       params: { query: { limit, offset: 0 } },
+    }),
+  );
+}
+
+export async function getHomeAssistantSettings(
+  client: AlfheimApiClient,
+): Promise<HomeAssistantSettings> {
+  return unwrapApiResponse(client.GET("/api/home-assistant/settings"));
+}
+
+export async function updateHomeAssistantSettings(
+  client: AlfheimApiClient,
+  body: HomeAssistantSettingsUpdate,
+): Promise<HomeAssistantSettings> {
+  return unwrapApiResponse(
+    client.PATCH("/api/home-assistant/settings", {
+      body,
     }),
   );
 }

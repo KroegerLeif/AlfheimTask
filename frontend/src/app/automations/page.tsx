@@ -1,7 +1,9 @@
 import {
+  getHomeAssistantSettings,
   listAutomationRules,
   listWebhookEvents,
   type AutomationRule,
+  type HomeAssistantSettings,
   type WebhookEvent,
 } from "@/features/home-assistant/api/homeAssistantAdapter";
 import { AutomationsView } from "@/features/home-assistant/components/AutomationsView";
@@ -19,19 +21,32 @@ export default async function AutomationsPage() {
     env.publicBaseUrl,
     env.publicBasePath,
   );
+  let webhookEndpointUrl = buildPublicEndpointUrl(
+    `${env.apiBasePath}/home-assistant/webhooks/trigger`,
+    env.publicBaseUrl,
+    env.publicBasePath,
+  );
 
   let initialRules: AutomationRule[] = [];
   let initialEvents: WebhookEvent[] = [];
+  let initialSettings: HomeAssistantSettings | null = null;
   let initialError: SerializedLoadError | null = null;
 
   try {
     const client = await createServerApiClient();
-    const [rulesRes, eventsRes] = await Promise.all([
+    const [rulesRes, eventsRes, settingsRes] = await Promise.all([
       listAutomationRules(client),
       listWebhookEvents(client),
+      getHomeAssistantSettings(client),
     ]);
     initialRules = rulesRes.items;
     initialEvents = eventsRes.items;
+    initialSettings = settingsRes;
+    webhookEndpointUrl = buildPublicEndpointUrl(
+      settingsRes.webhook_endpoint_path,
+      env.publicBaseUrl,
+      env.publicBasePath,
+    );
   } catch (err) {
     if (err instanceof ApiClientError) {
       initialError = { kind: err.kind, message: err.message, code: err.code };
@@ -48,7 +63,9 @@ export default async function AutomationsPage() {
     <AutomationsView
       initialRules={initialRules}
       initialEvents={initialEvents}
+      initialSettings={initialSettings}
       mcpEndpointUrl={mcpEndpointUrl}
+      webhookEndpointUrl={webhookEndpointUrl}
       initialError={initialError}
     />
   );

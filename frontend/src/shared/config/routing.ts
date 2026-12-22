@@ -75,7 +75,7 @@ export function resolveAllowedUpstreamPath(
   const isChoresPath = subPath[0] === "chores";
   const isHomeAssistantUiPath =
     subPath[0] === "home-assistant" &&
-    (subPath[1] === "rules" || subPath[1] === "events");
+    (subPath[1] === "rules" || subPath[1] === "events" || subPath[1] === "settings");
 
   if (!isChoresPath && !isHomeAssistantUiPath) {
     return null;

@@ -48,6 +48,9 @@ describe("BFF proxy upstream path allowlist", () => {
     expect(resolveAllowedUpstreamPath(["api", "home-assistant", "events"], "/api")).toBe(
       "/api/home-assistant/events",
     );
+    expect(resolveAllowedUpstreamPath(["api", "home-assistant", "settings"], "/api")).toBe(
+      "/api/home-assistant/settings",
+    );
     expect(resolveAllowedUpstreamPath(["health"], "/api")).toBe("/health");
     expect(resolveAllowedUpstreamPath(["ready"], "/api")).toBe("/ready");
   });
