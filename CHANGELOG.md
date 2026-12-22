@@ -29,3 +29,6 @@ squash-merges into `main` and container images are published.
 
 ### Changed
 - Decoupled frontend FDD feature boundaries by moving `SerializedLoadError` to `frontend/src/shared/api/errors.ts`, re-exporting `ChorePriority` from generated OpenAPI types in `homeAssistantAdapter.ts`, and adding a touch-friendly inline two-step confirmation before deleting Home Assistant automation rules.
+
+### Fixed
+- Mapped all backend and migration runtime variables through a shared `x-backend-environment` interpolation anchor in `compose.yaml` so `docker compose --env-file <path>` passes configuration consistently to `backend` and `backend-migrate` as well as `postgres` and `frontend`.
