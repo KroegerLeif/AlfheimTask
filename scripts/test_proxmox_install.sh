@@ -217,9 +217,13 @@ assert_output_contains \
   "Build Mode:        local docker compose build" \
   bash "$INSTALLER" --dry-run --non-interactive --build-local
 
+run_piped_validate() {
+  bash -s -- --validate-env "$1" < "$2"
+}
+
 assert_success \
   "supports piped stdin execution (curl | bash pattern)" \
-  bash -c 'bash -s -- --validate-env "$1" < "$2"' _ "$generated_env" "$INSTALLER"
+  run_piped_validate "$generated_env" "$INSTALLER"
 
 env_from_example_prod="${TMP_DIR}/example-prod.env"
 cp "${REPO_ROOT}/.env.example" "$env_from_example_prod"
