@@ -1,0 +1,133 @@
+name: ${COMPOSE_PROJECT_NAME:-alfheim_task}
+
+# Explicit interpolation allowlist so root .env, --env-file, and shell overrides behave consistently.
+x-backend-environment: &backend-environment
+  APP_ENV: ${APP_ENV:-development}
+  APP_VERSION: ${APP_VERSION:-0.1.0-dev}
+  TZ: ${TZ:-Europe/Berlin}
+  HOUSEHOLD_SLUG: ${HOUSEHOLD_SLUG:-dobby}
+  AUTH_USER_HEADER: ${AUTH_USER_HEADER:-X-Forwarded-User}
+  AUTH_FALLBACK_USER_HEADER: ${AUTH_FALLBACK_USER_HEADER:-X-Auth-Request-User}
+  DEV_AUTH_BYPASS: ${DEV_AUTH_BYPASS:-false}
+  DEV_AUTH_USER: ${DEV_AUTH_USER:-dev-user}
+  DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://alfheim_task:change-me@postgres:5432/alfheim_task}
+  DATABASE_POOL_PRE_PING: ${DATABASE_POOL_PRE_PING:-true}
+  DATABASE_READINESS_TIMEOUT_SECONDS: ${DATABASE_READINESS_TIMEOUT_SECONDS:-2.0}
+  BACKEND_HOST: ${BACKEND_HOST:-0.0.0.0}
+  BACKEND_PORT: ${BACKEND_PORT:-8000}
+  API_BASE_PATH: ${API_BASE_PATH:-/api}
+  MCP_MOUNT_PATH: ${MCP_MOUNT_PATH:-/mcp}
+  OTEL_ENABLED: ${OTEL_ENABLED:-true}
+  OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-alfheim-task-backend}
+  OTEL_EXPORTER_OTLP_PROTOCOL: ${OTEL_EXPORTER_OTLP_PROTOCOL:-http/protobuf}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318}
+  OTEL_LOGS_EXPORTER: ${OTEL_LOGS_EXPORTER:-otlp}
+  OTEL_TRACES_EXPORTER: ${OTEL_TRACES_EXPORTER:-otlp}
+  OTEL_METRICS_EXPORTER: ${OTEL_METRICS_EXPORTER:-otlp}
+  OTEL_LOG_LEVEL: ${OTEL_LOG_LEVEL:-INFO}
+  HA_BASE_URL: ${HA_BASE_URL:-http://homeassistant.local:8123}
+  HA_WEBHOOK_HEADER: ${HA_WEBHOOK_HEADER:-X-HA-Webhook-Secret}
+  HA_WEBHOOK_SECRET: ${HA_WEBHOOK_SECRET:-}
+  HA_ALLOW_AUTO_CREATE_RULES: ${HA_ALLOW_AUTO_CREATE_RULES:-false}
+  HA_API_TOKEN: ${HA_API_TOKEN:-}
+  HA_CALLBACK_ENABLED: ${HA_CALLBACK_ENABLED:-false}
+  HA_CALLBACK_TIMEOUT_SECONDS: ${HA_CALLBACK_TIMEOUT_SECONDS:-3.0}
+  HA_CALLBACK_MAX_RETRIES: ${HA_CALLBACK_MAX_RETRIES:-2}
+  HA_ALLOWED_HOSTS: ${HA_ALLOWED_HOSTS:-}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-alfheim_task}
+      POSTGRES_USER: ${POSTGRES_USER:-alfheim_task}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+      TZ: ${TZ:-Europe/Berlin}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - alfheim_task_net
+    security_opt:
+      - no-new-privileges:true
+
+  backend-migrate:
+    image: ${BACKEND_IMAGE:-ghcr.io/kroegerleif/alfheim-task-backend:latest}
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: ["alembic", "upgrade", "head"]
+    environment: *backend-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - alfheim_task_net
+    restart: "no"
+    init: true
+    security_opt:
+      - no-new-privileges:true
+
+  backend:
+    image: ${BACKEND_IMAGE:-ghcr.io/kroegerleif/alfheim-task-backend:latest}
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment: *backend-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+      backend-migrate:
+        condition: service_completed_successfully
+    networks:
+      - alfheim_task_net
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+
+  frontend:
+    image: ${FRONTEND_IMAGE:-ghcr.io/kroegerleif/alfheim-task-frontend:latest}
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        NEXT_PUBLIC_BASE_PATH: ${NEXT_PUBLIC_BASE_PATH:-}
+        NEXT_PUBLIC_BASE_URL: ${NEXT_PUBLIC_BASE_URL:-https://tasks.local}
+        NEXT_PUBLIC_DEFAULT_LOCALE: ${NEXT_PUBLIC_DEFAULT_LOCALE:-de}
+    # Pass only non-secret runtime settings so DB and Home Assistant credentials stay backend-only.
+    environment:
+      NODE_ENV: production
+      TZ: ${TZ:-Europe/Berlin}
+      INTERNAL_API_URL: ${INTERNAL_API_URL:-http://backend:8000}
+      API_BASE_PATH: ${API_BASE_PATH:-/api}
+      MCP_MOUNT_PATH: ${MCP_MOUNT_PATH:-/mcp}
+      HOUSEHOLD_SLUG: ${HOUSEHOLD_SLUG:-dobby}
+      AUTH_USER_HEADER: ${AUTH_USER_HEADER:-X-Forwarded-User}
+      AUTH_FALLBACK_USER_HEADER: ${AUTH_FALLBACK_USER_HEADER:-X-Auth-Request-User}
+      NEXT_PUBLIC_BASE_URL: ${NEXT_PUBLIC_BASE_URL:-https://tasks.local}
+      NEXT_PUBLIC_BASE_PATH: ${NEXT_PUBLIC_BASE_PATH:-}
+      NEXT_PUBLIC_DEFAULT_LOCALE: ${NEXT_PUBLIC_DEFAULT_LOCALE:-de}
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - alfheim_task_net
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  postgres_data:
+
+networks:
+  alfheim_task_net:
+    name: ${DOCKER_NETWORK:-alfheim_task_net}
+    driver: bridge

@@ -10,10 +10,13 @@
 .vscode
 .DS_Store
 
-# AI governance & human documentation
+# AI governance, docs, scripts & compose manifests
 .ai
 AGENTS.md
 docs
+scripts
+compose*.yaml
+compose*.yml
 README.md
 CHANGELOG.md
 LICENSE

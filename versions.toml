@@ -1,0 +1,35 @@
+# Single source of truth for runtime, tool, database, and container image baselines.
+# Exact dependency resolutions live in backend/uv.lock and frontend/pnpm-lock.yaml
+# once dependencies are locked; keep Dockerfiles, CI workflows, and manifests aligned here.
+
+[runtime]
+python = "3.13"
+uv = "0.13"
+node = "22"
+pnpm = "10"
+
+[database]
+postgres = "17"
+
+[backend]
+fastapi = ">=0.168.3,<0.169"
+fastmcp = ">=4.2.10,<5.0"
+httpx = ">=0.29.0,<0.30"
+sqlalchemy = ">=2.1.10,<3.0"
+alembic = ">=1.20.1,<2.0"
+psycopg = ">=3.3.10,<4.0"
+opentelemetry = ">=1.46.2,<2.0"
+ruff = ">=0.17.8,<0.18"
+ty = ">=1.5.0,<2.0"
+
+[frontend]
+next = "15"
+react = "19"
+typescript = "5"
+next_intl = "4"
+
+[docker]
+python_image = "python:3.13-slim"
+node_image = "node:22-alpine"
+postgres_image = "postgres:17-alpine"
+network_name = "alfheim_task_net"
