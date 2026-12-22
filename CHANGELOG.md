@@ -9,6 +9,8 @@ squash-merges into `main` and container images are published.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-22
+
 ### Added
 - Repository governance, AI agent rules (`.ai/` and `AGENTS.md`), and worktree workflow standards.
 - Root configuration templates (`versions.toml`, `.env.example`, `LICENSE`, `README.md`, `CHANGELOG.md`).
