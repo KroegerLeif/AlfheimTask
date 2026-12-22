@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 from fastapi.testclient import TestClient
 
+from alfheim_task.core.crypto import SecretCipher
 from alfheim_task.core.settings import Settings
 from alfheim_task.entrypoints.app import create_app
 from alfheim_task.features.chores.application.service import ChoreService
@@ -21,7 +22,13 @@ from tests.features.home_assistant.fakes import (
 )
 
 
-def _test_settings(*, webhook_secret: str = "super-secret-ha-token") -> Settings:
+def _test_settings(
+    *,
+    webhook_secret: str = "super-secret-ha-token",
+    encryption_key: str = "e" * 64,
+    callback_enabled: bool = True,
+    api_token: str = "",
+) -> Settings:
     return Settings.model_validate(
         {
             "app_env": "test",
@@ -32,15 +39,22 @@ def _test_settings(*, webhook_secret: str = "super-secret-ha-token") -> Settings
             "mcp_mount_path": "/mcp",
             "otel_enabled": False,
             "otel_service_name": "alfheim-task-test",
+            "app_encryption_key": encryption_key,
             "ha_webhook_secret": webhook_secret,
-            "ha_callback_enabled": True,
+            "ha_callback_enabled": callback_enabled,
+            "ha_api_token": api_token,
         }
     )
 
 
 class TestHomeAssistantApi(unittest.TestCase):
     def _build_app(
-        self, *, webhook_secret: str = "super-secret-ha-token"
+        self,
+        *,
+        webhook_secret: str = "super-secret-ha-token",
+        encryption_key: str = "e" * 64,
+        callback_enabled: bool = True,
+        api_token: str = "",
     ) -> tuple[
         TestClient,
         RecordingHomeAssistantClient,
@@ -50,12 +64,23 @@ class TestHomeAssistantApi(unittest.TestCase):
         automation_repo = InMemoryAutomationRepository()
         ha_client = RecordingHomeAssistantClient()
         clock = FixedClock(datetime(2026, 6, 1, 9, 0, tzinfo=UTC))
+        settings = _test_settings(
+            webhook_secret=webhook_secret,
+            encryption_key=encryption_key,
+            callback_enabled=callback_enabled,
+            api_token=api_token,
+        )
 
         ha_scope = make_home_assistant_service_scope(
             automation_repo,
             chore_repo,
             ha_client=ha_client,
-            callback_enabled=True,
+            callback_enabled=callback_enabled,
+            env_base_url=settings.ha_base_url,
+            env_api_token=api_token,
+            env_webhook_secret=webhook_secret,
+            allowed_hosts=settings.parsed_ha_allowed_hosts,
+            secret_cipher=SecretCipher(encryption_key),
             clock=clock,
         )
         dispatcher = CompletionCallbackDispatcher(ha_scope)
@@ -70,7 +95,7 @@ class TestHomeAssistantApi(unittest.TestCase):
             )
 
         app = create_app(
-            settings=_test_settings(webhook_secret=webhook_secret),
+            settings=settings,
             database=StubDatabaseManager(),
             register_otel_globals=False,
             chore_service_scope=wired_chore_scope,
@@ -227,6 +252,164 @@ class TestHomeAssistantApi(unittest.TestCase):
         self.assertEqual(len(ha_client.webhook_calls), 1)
         self.assertEqual(ha_client.webhook_calls[0][0], "alfheim_vacuum_done")
         self.assertEqual(ha_client.webhook_calls[0][1]["room"], "living_room")
+
+    def test_encrypted_settings_crud_precedence_and_never_returns_plaintext(self) -> None:
+        test_client, ha_client, _ = self._build_app(
+            webhook_secret="env-webhook-secret-1234",
+            callback_enabled=False,
+            api_token="env-api-token-1234",
+        )
+        human_headers = {"X-Forwarded-User": "alice"}
+
+        with test_client as client:
+            # Unauthenticated access rejected
+            self.assertEqual(client.get("/api/home-assistant/settings").status_code, 401)
+
+            initial = client.get("/api/home-assistant/settings", headers=human_headers)
+            self.assertEqual(initial.status_code, 200)
+            body = initial.json()
+            self.assertEqual(body["base_url"], "http://homeassistant.local:8123")
+            self.assertEqual(body["base_url_source"], "env")
+            self.assertFalse(body["callback_enabled"])
+            self.assertEqual(body["callback_enabled_source"], "env")
+            self.assertTrue(body["api_token_configured"])
+            self.assertEqual(body["api_token_source"], "env")
+            self.assertTrue(body["webhook_secret_configured"])
+            self.assertEqual(body["webhook_secret_source"], "env")
+            self.assertTrue(body["encryption_available"])
+            self.assertNotIn("env-api-token-1234", initial.text)
+            self.assertNotIn("env-webhook-secret-1234", initial.text)
+
+            # Save DB overrides (including encrypted secrets)
+            updated = client.patch(
+                "/api/home-assistant/settings",
+                headers=human_headers,
+                json={
+                    "base_url": "http://192.168.10.42:8123/",
+                    "callback_enabled": True,
+                    "api_token": "db-super-secret-token-xyz",
+                    "webhook_secret": "db-webhook-secret-987654",
+                },
+            )
+            self.assertEqual(updated.status_code, 200)
+            up_body = updated.json()
+            self.assertEqual(up_body["base_url"], "http://192.168.10.42:8123")
+            self.assertEqual(up_body["base_url_source"], "database")
+            self.assertTrue(up_body["callback_enabled"])
+            self.assertEqual(up_body["callback_enabled_source"], "database")
+            self.assertEqual(up_body["api_token_source"], "database")
+            self.assertEqual(up_body["webhook_secret_source"], "database")
+            self.assertEqual(up_body["updated_by"], "alice")
+            # Plaintext secrets must never be echoed back
+            self.assertNotIn("db-super-secret-token-xyz", updated.text)
+            self.assertNotIn("db-webhook-secret-987654", updated.text)
+
+            # Inbound webhook immediately honors DB secret and rejects .env secret
+            old_secret_resp = client.post(
+                "/api/home-assistant/webhooks/trigger",
+                headers={"X-HA-Webhook-Secret": "env-webhook-secret-1234"},
+                json={"external_key": "vacuum.bin"},
+            )
+            self.assertEqual(old_secret_resp.status_code, 401)
+
+            new_secret_resp = client.post(
+                "/api/home-assistant/webhooks/trigger",
+                headers={"X-HA-Webhook-Secret": "db-webhook-secret-987654"},
+                json={"external_key": "vacuum.bin"},
+            )
+            self.assertEqual(new_secret_resp.status_code, 404)
+
+            # Outbound callback uses live DB base_url, api_token, and callback_enabled=True
+            rule_resp = client.post(
+                "/api/home-assistant/rules",
+                headers=human_headers,
+                json={
+                    "external_key": "washer.done",
+                    "name": "Washer Done",
+                    "default_title": "Unload washer",
+                    "callback": {
+                        "type": "service",
+                        "service_domain": "notify",
+                        "service_name": "mobile_app",
+                    },
+                },
+            )
+            self.assertEqual(rule_resp.status_code, 201)
+            rule_id = rule_resp.json()["id"]
+            test_resp = client.post(
+                f"/api/home-assistant/rules/{rule_id}/test",
+                headers=human_headers,
+                json={"dry_run": False, "invoke_callback": True},
+            )
+            self.assertEqual(test_resp.status_code, 200)
+            self.assertTrue(test_resp.json()["callback_result"]["delivered"])
+            self.assertEqual(
+                ha_client.call_overrides[-1],
+                ("http://192.168.10.42:8123", "db-super-secret-token-xyz"),
+            )
+
+            # Clearing webhook_secret reverts only that field to .env fallback
+            cleared = client.patch(
+                "/api/home-assistant/settings",
+                headers=human_headers,
+                json={"webhook_secret": None},
+            )
+            self.assertEqual(cleared.status_code, 200)
+            self.assertEqual(cleared.json()["webhook_secret_source"], "env")
+            self.assertEqual(cleared.json()["api_token_source"], "database")
+
+            env_secret_again = client.post(
+                "/api/home-assistant/webhooks/trigger",
+                headers={"X-HA-Webhook-Secret": "env-webhook-secret-1234"},
+                json={"external_key": "vacuum.bin"},
+            )
+            self.assertEqual(env_secret_again.status_code, 404)
+
+            # SSRF guardrails and placeholder rejection enforced on PATCH
+            ssrf_resp = client.patch(
+                "/api/home-assistant/settings",
+                headers=human_headers,
+                json={"base_url": "https://public.example.com"},
+            )
+            self.assertEqual(ssrf_resp.status_code, 422)
+
+            placeholder_resp = client.patch(
+                "/api/home-assistant/settings",
+                headers=human_headers,
+                json={"webhook_secret": "change-me"},
+            )
+            self.assertEqual(placeholder_resp.status_code, 422)
+
+    def test_settings_secret_write_fails_closed_without_encryption_key(self) -> None:
+        test_client, _, _ = self._build_app(
+            webhook_secret="",
+            encryption_key="",
+            callback_enabled=False,
+        )
+        human_headers = {"X-Forwarded-User": "alice"}
+
+        with test_client as client:
+            initial = client.get("/api/home-assistant/settings", headers=human_headers)
+            self.assertEqual(initial.status_code, 200)
+            self.assertFalse(initial.json()["encryption_available"])
+
+            # Non-secret fields still save cleanly
+            ok_non_secret = client.patch(
+                "/api/home-assistant/settings",
+                headers=human_headers,
+                json={"base_url": "http://192.168.10.50:8123"},
+            )
+            self.assertEqual(ok_non_secret.status_code, 200)
+            self.assertEqual(ok_non_secret.json()["base_url_source"], "database")
+
+            # Secret writes fail closed with 503
+            denied = client.patch(
+                "/api/home-assistant/settings",
+                headers=human_headers,
+                json={"webhook_secret": "very-secret-value-123456"},
+            )
+            self.assertEqual(denied.status_code, 503)
+            self.assertEqual(denied.json()["error"]["code"], "ha_encryption_unavailable")
 
 
 if __name__ == "__main__":

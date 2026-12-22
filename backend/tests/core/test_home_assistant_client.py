@@ -163,6 +163,45 @@ class TestHomeAssistantClientBoundary(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.outcome, "skipped_unconfigured")
         self.assertEqual(result.attempts, 0)
 
+    async def test_per_call_base_url_and_api_token_overrides_enforce_ssrf(self) -> None:
+        captured: list[tuple[str, str | None]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            captured.append((str(request.url), request.headers.get("authorization")))
+            return httpx.Response(200, json={"ok": True})
+
+        client = HttpxHomeAssistantClient(
+            base_url="http://homeassistant.local:8123",
+            api_token="env-token",
+            transport=httpx.MockTransport(handler),
+        )
+        try:
+            res = await client.call_service(
+                "notify",
+                "mobile_app",
+                {"message": "done"},
+                base_url="http://192.168.10.42:8123/",
+                api_token="db-override-token",
+            )
+            self.assertTrue(res.delivered)
+            self.assertEqual(
+                captured,
+                [
+                    (
+                        "http://192.168.10.42:8123/api/services/notify/mobile_app",
+                        "Bearer db-override-token",
+                    )
+                ],
+            )
+            with self.assertRaises(ValueError):
+                await client.trigger_webhook(
+                    "hook_1",
+                    {},
+                    base_url="https://public.example.com",
+                )
+        finally:
+            await client.aclose()
+
 
 if __name__ == "__main__":
     unittest.main()

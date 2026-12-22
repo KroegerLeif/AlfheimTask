@@ -12,6 +12,7 @@ from alfheim_task.features.home_assistant.application.dto import (
     RuleListResult,
     TestRuleCommand,
     TestRuleResult,
+    UpdateHomeAssistantSettingsCommand,
     UpdateRuleCommand,
 )
 from alfheim_task.features.home_assistant.application.service import (
@@ -36,6 +37,7 @@ __all__ = [
     "RuleListResult",
     "TestRuleCommand",
     "TestRuleResult",
+    "UpdateHomeAssistantSettingsCommand",
     "UpdateRuleCommand",
     "build_database_home_assistant_service_scope",
 ]

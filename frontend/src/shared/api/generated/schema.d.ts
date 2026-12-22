@@ -212,6 +212,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/home-assistant/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Settings
+         * @description Return effective Home Assistant integration settings without exposing secret values.
+         */
+        get: operations["get_settings_api_home_assistant_settings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Settings
+         * @description Update encrypted Home Assistant integration settings (null clears DB override to .env).
+         */
+        patch: operations["update_settings_api_home_assistant_settings_patch"];
+        trace?: never;
+    };
     "/api/home-assistant/webhooks/trigger": {
         parameters: {
             query?: never;
@@ -655,6 +679,62 @@ export interface components {
             status: "ok";
             /** Version */
             version: string;
+        };
+        /**
+         * HomeAssistantSettingsResponse
+         * @description Non-secret effective Home Assistant settings and override sources.
+         */
+        HomeAssistantSettingsResponse: {
+            /** Api Token Configured */
+            api_token_configured: boolean;
+            /**
+             * Api Token Source
+             * @enum {string}
+             */
+            api_token_source: "database" | "env" | "none";
+            /** Base Url */
+            base_url: string;
+            /**
+             * Base Url Source
+             * @enum {string}
+             */
+            base_url_source: "database" | "env";
+            /** Callback Enabled */
+            callback_enabled: boolean;
+            /**
+             * Callback Enabled Source
+             * @enum {string}
+             */
+            callback_enabled_source: "database" | "env";
+            /** Encryption Available */
+            encryption_available: boolean;
+            /** Updated At */
+            updated_at: string | null;
+            /** Updated By */
+            updated_by: string | null;
+            /** Webhook Endpoint Path */
+            webhook_endpoint_path: string;
+            /** Webhook Secret Configured */
+            webhook_secret_configured: boolean;
+            /**
+             * Webhook Secret Source
+             * @enum {string}
+             */
+            webhook_secret_source: "database" | "env" | "none";
+        };
+        /**
+         * HomeAssistantSettingsUpdateRequest
+         * @description Write-only partial update payload for Home Assistant settings (null reverts to .env).
+         */
+        HomeAssistantSettingsUpdateRequest: {
+            /** Api Token */
+            api_token?: string | null;
+            /** Base Url */
+            base_url?: string | null;
+            /** Callback Enabled */
+            callback_enabled?: boolean | null;
+            /** Webhook Secret */
+            webhook_secret?: string | null;
         };
         /**
          * InboundTriggerRequest
@@ -1366,6 +1446,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AutomationRuleTestResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_settings_api_home_assistant_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeAssistantSettingsResponse"];
+                };
+            };
+        };
+    };
+    update_settings_api_home_assistant_settings_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HomeAssistantSettingsUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeAssistantSettingsResponse"];
                 };
             };
             /** @description Validation Error */

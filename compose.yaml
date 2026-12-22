@@ -10,6 +10,7 @@ x-backend-environment: &backend-environment
   AUTH_FALLBACK_USER_HEADER: ${AUTH_FALLBACK_USER_HEADER:-X-Auth-Request-User}
   DEV_AUTH_BYPASS: ${DEV_AUTH_BYPASS:-false}
   DEV_AUTH_USER: ${DEV_AUTH_USER:-dev-user}
+  APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:-}
   DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://alfheim_task:change-me@postgres:5432/alfheim_task}
   DATABASE_POOL_PRE_PING: ${DATABASE_POOL_PRE_PING:-true}
   DATABASE_READINESS_TIMEOUT_SECONDS: ${DATABASE_READINESS_TIMEOUT_SECONDS:-2.0}
