@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Query, Response, status
+from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
 
 from alfheim_task.core.auth import AuthContext, get_auth_context
 from alfheim_task.features.home_assistant.api.dependencies import (
@@ -20,6 +20,8 @@ from alfheim_task.features.home_assistant.api.schemas import (
     AutomationRuleTestRequest,
     AutomationRuleTestResponse,
     AutomationRuleUpdateRequest,
+    HomeAssistantSettingsResponse,
+    HomeAssistantSettingsUpdateRequest,
     InboundTriggerRequest,
     InboundTriggerResponse,
     WebhookEventListResponse,
@@ -198,4 +200,37 @@ async def list_events(
         total=result.total,
         limit=result.limit,
         offset=result.offset,
+    )
+
+
+@router.get("/settings", response_model=HomeAssistantSettingsResponse)
+async def get_settings(
+    request: Request,
+    auth: AuthDep,
+    service: ServiceDep,
+) -> HomeAssistantSettingsResponse:
+    """Return effective Home Assistant integration settings without exposing secret values."""
+    with translate_home_assistant_errors():
+        view = await service.get_integration_settings(auth)
+    api_base_path = request.app.state.settings.api_base_path
+    return HomeAssistantSettingsResponse.from_view(
+        view,
+        webhook_endpoint_path=f"{api_base_path}/home-assistant/webhooks/trigger",
+    )
+
+
+@router.patch("/settings", response_model=HomeAssistantSettingsResponse)
+async def update_settings(
+    payload: HomeAssistantSettingsUpdateRequest,
+    request: Request,
+    auth: AuthDep,
+    service: ServiceDep,
+) -> HomeAssistantSettingsResponse:
+    """Update encrypted Home Assistant integration settings (null clears DB override to .env)."""
+    with translate_home_assistant_errors():
+        view = await service.update_integration_settings(auth, payload.to_command())
+    api_base_path = request.app.state.settings.api_base_path
+    return HomeAssistantSettingsResponse.from_view(
+        view,
+        webhook_endpoint_path=f"{api_base_path}/home-assistant/webhooks/trigger",
     )

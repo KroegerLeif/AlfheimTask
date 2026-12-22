@@ -23,10 +23,12 @@ from alfheim_task.features.home_assistant.application.dto import (
     InboundTriggerResult,
     TestRuleCommand,
     TestRuleResult,
+    UpdateHomeAssistantSettingsCommand,
     UpdateRuleCommand,
 )
 from alfheim_task.features.home_assistant.domain.errors import AutomationValidationError
 from alfheim_task.features.home_assistant.domain.models import (
+    MAX_BASE_URL_LENGTH,
     MAX_EXTERNAL_KEY_LENGTH,
     MAX_IDEMPOTENCY_KEY_LENGTH,
     MAX_RULE_NAME_LENGTH,
@@ -36,7 +38,10 @@ from alfheim_task.features.home_assistant.domain.models import (
     AutomationRule,
     CallbackStatus,
     CallbackType,
+    HomeAssistantSettingsView,
     OutboundCallbackConfig,
+    SecretSource,
+    SettingSource,
     TriggerAction,
     WebhookEvent,
     WebhookEventOutcome,
@@ -428,4 +433,63 @@ class AutomationRuleTestResponse(BaseModel):
                 else None
             ),
             detail=result.detail,
+        )
+
+
+class HomeAssistantSettingsResponse(BaseModel):
+    """Non-secret effective Home Assistant settings and override sources."""
+
+    base_url: str
+    base_url_source: SettingSource
+    callback_enabled: bool
+    callback_enabled_source: SettingSource
+    api_token_configured: bool
+    api_token_source: SecretSource
+    webhook_secret_configured: bool
+    webhook_secret_source: SecretSource
+    encryption_available: bool
+    webhook_endpoint_path: str
+    updated_by: str | None
+    updated_at: datetime | None
+
+    @classmethod
+    def from_view(
+        cls,
+        view: HomeAssistantSettingsView,
+        *,
+        webhook_endpoint_path: str,
+    ) -> HomeAssistantSettingsResponse:
+        return cls(
+            base_url=view.base_url,
+            base_url_source=view.base_url_source,
+            callback_enabled=view.callback_enabled,
+            callback_enabled_source=view.callback_enabled_source,
+            api_token_configured=view.api_token_configured,
+            api_token_source=view.api_token_source,
+            webhook_secret_configured=view.webhook_secret_configured,
+            webhook_secret_source=view.webhook_secret_source,
+            encryption_available=view.encryption_available,
+            webhook_endpoint_path=webhook_endpoint_path,
+            updated_by=view.updated_by,
+            updated_at=view.updated_at,
+        )
+
+
+class HomeAssistantSettingsUpdateRequest(BaseModel):
+    """Write-only partial update payload for Home Assistant settings (null reverts to .env)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    base_url: str | None = Field(default=None, max_length=MAX_BASE_URL_LENGTH)
+    callback_enabled: bool | None = None
+    api_token: str | None = Field(default=None, max_length=2048)
+    webhook_secret: str | None = Field(default=None, max_length=512)
+
+    def to_command(self) -> UpdateHomeAssistantSettingsCommand:
+        fields = self.model_fields_set
+        return UpdateHomeAssistantSettingsCommand(
+            base_url=self.base_url if "base_url" in fields else UNSET,
+            callback_enabled=self.callback_enabled if "callback_enabled" in fields else UNSET,
+            api_token=self.api_token if "api_token" in fields else UNSET,
+            webhook_secret=self.webhook_secret if "webhook_secret" in fields else UNSET,
         )

@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from alfheim_task.core.auth import AuthResolver
+from alfheim_task.core.crypto import SecretCipher
 from alfheim_task.core.database import DatabaseLifecycle, DatabaseManager
 from alfheim_task.core.errors import register_exception_handlers
 from alfheim_task.core.home_assistant import HomeAssistantClient, HttpxHomeAssistantClient
@@ -70,6 +71,7 @@ def create_app(
     )
     database_manager: DatabaseLifecycle = database or DatabaseManager(resolved_settings)
     auth_resolver = AuthResolver(resolved_settings)
+    secret_cipher = SecretCipher(resolved_settings.app_encryption_key)
     resolved_ha_client: HomeAssistantClient = ha_client or HttpxHomeAssistantClient(
         base_url=resolved_settings.ha_base_url,
         api_token=resolved_settings.ha_api_token,
@@ -87,6 +89,11 @@ def create_app(
             ha_client=resolved_ha_client,
             callback_enabled=resolved_settings.ha_callback_enabled,
             allow_auto_create_rules=resolved_settings.ha_allow_auto_create_rules,
+            env_base_url=resolved_settings.ha_base_url,
+            env_api_token=resolved_settings.ha_api_token,
+            env_webhook_secret=resolved_settings.ha_webhook_secret,
+            allowed_hosts=resolved_settings.parsed_ha_allowed_hosts,
+            secret_cipher=secret_cipher,
             tracer_provider=telemetry_runtime.tracer_provider,
             meter_provider=telemetry_runtime.meter_provider,
         )

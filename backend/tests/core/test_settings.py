@@ -136,6 +136,35 @@ class TestSettings(unittest.TestCase):
         )
         self.assertEqual(prod_valid.ha_base_url, "http://192.168.10.20:8123")
 
+        # Blank HA_WEBHOOK_SECRET and blank APP_ENCRYPTION_KEY are valid in production
+        # (zero-HA initial install / .env-only legacy deployment).
+        prod_zero_ha = Settings(  # type: ignore[call-arg]
+            _env_file=None,
+            app_env="production",
+            dev_auth_bypass=False,
+            ha_webhook_secret="",
+            ha_callback_enabled=False,
+            ha_api_token="",
+            app_encryption_key="",
+        )
+        self.assertEqual(prod_zero_ha.ha_webhook_secret, "")
+        self.assertEqual(prod_zero_ha.app_encryption_key, "")
+
+        with self.assertRaises(ValidationError) as ctx:
+            Settings(  # type: ignore[call-arg]
+                _env_file=None,
+                app_env="production",
+                ha_api_token="change-me",
+            )
+        self.assertIn("HA_API_TOKEN", str(ctx.exception))
+
+        with self.assertRaises(ValidationError) as ctx:
+            Settings(  # type: ignore[call-arg]
+                _env_file=None,
+                app_encryption_key="short-key",
+            )
+        self.assertIn("APP_ENCRYPTION_KEY", str(ctx.exception))
+
     def test_validates_home_assistant_ssrf_and_allowlist(self) -> None:
         with self.assertRaises(ValidationError):
             Settings(  # type: ignore[call-arg]

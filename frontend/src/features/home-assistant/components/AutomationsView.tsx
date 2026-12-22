@@ -4,13 +4,9 @@ import { useCallback, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
 import {
   Activity,
-  Bot,
-  Check,
-  Copy,
   Play,
   Plus,
   RefreshCw,
-  ShieldCheck,
   SlidersHorizontal,
   Trash2,
 } from "lucide-react";
@@ -18,16 +14,21 @@ import {
 import {
   createAutomationRule,
   deleteAutomationRule,
+  getHomeAssistantSettings,
   listAutomationRules,
   listWebhookEvents,
   testAutomationRule,
   updateAutomationRule,
+  updateHomeAssistantSettings,
   type AutomationRule,
   type AutomationRuleCreate,
   type AutomationRuleTestResult,
   type AutomationRuleUpdate,
+  type HomeAssistantSettings,
+  type HomeAssistantSettingsUpdate,
   type WebhookEvent,
 } from "@/features/home-assistant/api/homeAssistantAdapter";
+import { HomeAssistantSettingsCard } from "@/features/home-assistant/components/HomeAssistantSettingsCard";
 import { RuleEditorModal } from "@/features/home-assistant/components/RuleEditorModal";
 import { createBrowserApiClient } from "@/shared/api/client";
 import { ApiClientError, type SerializedLoadError } from "@/shared/api/errors";
@@ -39,14 +40,18 @@ import { StatusBanner } from "@/shared/ui/StatusBanner";
 export interface AutomationsViewProps {
   initialRules: AutomationRule[];
   initialEvents: WebhookEvent[];
+  initialSettings?: HomeAssistantSettings | null;
   mcpEndpointUrl: string;
+  webhookEndpointUrl?: string;
   initialError?: SerializedLoadError | null;
 }
 
 export function AutomationsView({
   initialRules,
   initialEvents,
+  initialSettings = null,
   mcpEndpointUrl,
+  webhookEndpointUrl = "/api/home-assistant/webhooks/trigger",
   initialError = null,
 }: AutomationsViewProps) {
   const tCommon = useTranslations("common");
@@ -57,12 +62,12 @@ export function AutomationsView({
 
   const [rules, setRules] = useState<AutomationRule[]>(initialRules);
   const [events, setEvents] = useState<WebhookEvent[]>(initialEvents);
+  const [haSettings, setHaSettings] = useState<HomeAssistantSettings | null>(initialSettings);
   const [loadError, setLoadError] = useState<SerializedLoadError | null>(initialError);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [busyRuleId, setBusyRuleId] = useState<string | null>(null);
   const [confirmDeleteRuleId, setConfirmDeleteRuleId] = useState<string | null>(null);
   const [dryRunResults, setDryRunResults] = useState<Record<string, AutomationRuleTestResult>>({});
-  const [copiedMcp, setCopiedMcp] = useState(false);
 
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingRule, setEditingRule] = useState<AutomationRule | null>(null);
@@ -71,12 +76,14 @@ export function AutomationsView({
   const refreshAll = useCallback(async () => {
     setIsRefreshing(true);
     try {
-      const [rulesRes, eventsRes] = await Promise.all([
+      const [rulesRes, eventsRes, settingsRes] = await Promise.all([
         listAutomationRules(apiClient),
         listWebhookEvents(apiClient),
+        getHomeAssistantSettings(apiClient),
       ]);
       setRules(rulesRes.items);
       setEvents(eventsRes.items);
+      setHaSettings(settingsRes);
       setLoadError(null);
     } catch (err) {
       if (err instanceof ApiClientError) {
@@ -92,6 +99,14 @@ export function AutomationsView({
       setIsRefreshing(false);
     }
   }, [apiClient, tErrors]);
+
+  async function handleSaveSettings(
+    payload: HomeAssistantSettingsUpdate,
+  ): Promise<HomeAssistantSettings> {
+    const updated = await updateHomeAssistantSettings(apiClient, payload);
+    setHaSettings(updated);
+    return updated;
+  }
 
   async function handleToggleEnabled(rule: AutomationRule) {
     setBusyRuleId(rule.id);
@@ -175,19 +190,6 @@ export function AutomationsView({
       }
     } finally {
       setIsSavingModal(false);
-    }
-  }
-
-  async function handleCopyMcp() {
-    if (!navigator.clipboard) {
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(mcpEndpointUrl);
-      setCopiedMcp(true);
-      window.setTimeout(() => setCopiedMcp(false), 2000);
-    } catch {
-      setCopiedMcp(false);
     }
   }
 
@@ -427,37 +429,12 @@ export function AutomationsView({
         </section>
 
         <aside className="flex flex-col gap-5">
-          {/* Read-only integration boundary card: never exposes HA tokens or webhook secrets. */}
-          <Card tone="low" className="flex flex-col gap-3">
-            <div className="flex items-center gap-2.5">
-              <ShieldCheck className="w-5 h-5 text-primary shrink-0" aria-hidden="true" />
-              <h2 className="font-headline text-[20px] font-semibold text-on-surface">
-                {tHa("integrationCardTitle")}
-              </h2>
-            </div>
-            <p className="text-[14px] leading-5 text-on-surface-variant">
-              {tHa("integrationCardNote")}
-            </p>
-            <div className="flex flex-col gap-1.5 pt-1">
-              <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-on-surface">
-                <Bot className="w-4 h-4 text-primary" aria-hidden="true" />
-                {tHa("mcpEndpointLabel")}
-              </span>
-              <div className="flex items-center gap-2">
-                <code className="flex-1 truncate rounded-[12px] bg-surface-container px-3 py-2.5 border border-outline-variant font-mono text-[13px] text-on-surface">
-                  {mcpEndpointUrl}
-                </code>
-                <Button variant="secondary" size="md" onClick={() => void handleCopyMcp()}>
-                  {copiedMcp ? (
-                    <Check className="w-4 h-4 text-primary" aria-hidden="true" />
-                  ) : (
-                    <Copy className="w-4 h-4" aria-hidden="true" />
-                  )}
-                  <span>{copiedMcp ? tCommon("copied") : tCommon("copy")}</span>
-                </Button>
-              </div>
-            </div>
-          </Card>
+          <HomeAssistantSettingsCard
+            settings={haSettings}
+            mcpEndpointUrl={mcpEndpointUrl}
+            webhookEndpointUrl={webhookEndpointUrl}
+            onSave={handleSaveSettings}
+          />
 
           <section className="flex flex-col gap-3">
             <header className="flex items-center justify-between px-1">

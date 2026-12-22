@@ -50,7 +50,8 @@ cleanup() {
 trap cleanup EXIT
 
 log_info() {
-  printf '[INFO] %s\n' "$*"
+  # Route informational logs to stderr so command substitutions only capture return values.
+  printf '[INFO] %s\n' "$*" >&2
 }
 
 log_warn() {
@@ -122,12 +123,19 @@ is_truthy() {
   esac
 }
 
-is_placeholder_secret() {
+is_literal_placeholder() {
   local raw="${1:-}"
   local trimmed lowered
   trimmed="$(trim_whitespace "$raw")"
   lowered="$(printf '%s' "$trimmed" | tr '[:upper:]' '[:lower:]')"
-  [[ -z "$lowered" || "$lowered" == "change-me" ]]
+  [[ "$lowered" == "change-me" ]]
+}
+
+is_placeholder_secret() {
+  local raw="${1:-}"
+  local trimmed
+  trimmed="$(trim_whitespace "$raw")"
+  [[ -z "$trimmed" ]] || is_literal_placeholder "$trimmed"
 }
 
 trim_whitespace() {
@@ -201,11 +209,12 @@ normalize_mount_path() {
 }
 
 generate_secret() {
+  local num_bytes="${1:-24}"
   # Hex encoding guarantees URL-safe characters for DATABASE_URL without percent-encoding drift.
   if command -v openssl >/dev/null 2>&1; then
-    openssl rand -hex 24
+    openssl rand -hex "$num_bytes"
   elif [[ -r /dev/urandom ]]; then
-    od -An -tx1 -N24 /dev/urandom | tr -d ' \n'
+    od -An -tx1 -N"$num_bytes" /dev/urandom | tr -d ' \n'
     printf '\n'
   else
     die "Unable to generate a cryptographically secure secret (openssl and /dev/urandom unavailable)."
@@ -372,7 +381,7 @@ validate_env_file() {
   local app_env tz household_slug dev_auth_bypass
   local postgres_db postgres_user postgres_password database_url
   local api_base_path mcp_mount_path next_public_base_url next_public_base_path next_public_default_locale backend_port
-  local otel_protocol docker_network
+  local otel_protocol docker_network app_encryption_key
   local ha_webhook_secret ha_callback_enabled ha_api_token
 
   app_env="$(read_env_value "$env_path" "APP_ENV")"
@@ -408,6 +417,7 @@ validate_env_file() {
   ha_callback_enabled="$(read_env_value "$env_path" "HA_CALLBACK_ENABLED")"
   ha_callback_enabled="${ha_callback_enabled:-false}"
   ha_api_token="$(read_env_value "$env_path" "HA_API_TOKEN")"
+  app_encryption_key="$(read_env_value "$env_path" "APP_ENCRYPTION_KEY")"
 
   case "$app_env" in
     development|test|production) ;;
@@ -504,13 +514,24 @@ validate_env_file() {
       errors=$((errors + 1))
     fi
 
-    if is_placeholder_secret "$ha_webhook_secret"; then
-      log_error "HA_WEBHOOK_SECRET must be set to a non-placeholder secret when APP_ENV=production."
+    if is_literal_placeholder "$ha_webhook_secret"; then
+      log_error "HA_WEBHOOK_SECRET must not be set to the placeholder 'change-me' when APP_ENV=production."
       errors=$((errors + 1))
     fi
 
-    if is_truthy "$ha_callback_enabled" && is_placeholder_secret "$ha_api_token"; then
+    if is_literal_placeholder "$ha_api_token"; then
+      log_error "HA_API_TOKEN must not be set to the placeholder 'change-me' when APP_ENV=production."
+      errors=$((errors + 1))
+    elif is_truthy "$ha_callback_enabled" && is_placeholder_secret "$ha_api_token"; then
       log_error "HA_API_TOKEN must be set to a non-placeholder token when HA_CALLBACK_ENABLED=true and APP_ENV=production."
+      errors=$((errors + 1))
+    fi
+
+    if is_literal_placeholder "$app_encryption_key"; then
+      log_error "APP_ENCRYPTION_KEY must not be set to the placeholder 'change-me' when APP_ENV=production."
+      errors=$((errors + 1))
+    elif [[ -n "$app_encryption_key" && ${#app_encryption_key} -lt 32 ]]; then
+      log_error "APP_ENCRYPTION_KEY must be at least 32 characters when set."
       errors=$((errors + 1))
     fi
   fi
@@ -845,7 +866,7 @@ prepare_env_file() {
 
   local app_env="production"
   local tz household_slug base_url base_path default_locale
-  local postgres_db postgres_user postgres_password database_url
+  local postgres_db postgres_user postgres_password database_url app_encryption_key
   local ha_base_url ha_webhook_secret ha_callback_enabled ha_api_token
   local otel_enabled otel_endpoint
 
@@ -864,41 +885,36 @@ prepare_env_file() {
   postgres_user="${postgres_user:-alfheim_task}"
   ha_base_url="$(read_env_value "$template_env" "HA_BASE_URL")"
   ha_base_url="${ha_base_url:-http://homeassistant.local:8123}"
-  otel_enabled="$(read_env_value "$template_env" "OTEL_ENABLED")"
-  otel_enabled="${otel_enabled:-true}"
+  otel_enabled="false"
   otel_endpoint="$(read_env_value "$template_env" "OTEL_EXPORTER_OTLP_ENDPOINT")"
   otel_endpoint="${otel_endpoint:-http://otel-collector:4318}"
   ha_callback_enabled="false"
   ha_api_token=""
+  ha_webhook_secret=""
+
+  # Auto-generate strong server-side secrets; interactive advanced mode may override Postgres password.
+  postgres_password="$(generate_secret 24)"
+  app_encryption_key="$(generate_secret 32)"
 
   if can_prompt; then
-    printf '\n--- AlfheimTask Environment Configuration (.env) ---\n' >/dev/tty
-    app_env="$(prompt_value "APP_ENV (production/development)" "production")"
+    printf '\n--- AlfheimTask Quick Setup (all settings can be changed later) ---\n' >/dev/tty
     household_slug="$(prompt_value "HOUSEHOLD_SLUG (lowercase household identifier)" "$household_slug")"
-    tz="$(prompt_value "TZ (IANA timezone for chore recurrence)" "$tz")"
     base_url="$(prompt_value "NEXT_PUBLIC_BASE_URL (LAN/VPN HTTPS reverse-proxy origin)" "$base_url")"
-    base_path="$(prompt_value "NEXT_PUBLIC_BASE_PATH (leave blank for dedicated subdomain)" "$base_path")"
+    tz="$(prompt_value "TZ (IANA timezone for chore recurrence)" "$tz")"
     default_locale="$(prompt_value "NEXT_PUBLIC_DEFAULT_LOCALE (de/en)" "$default_locale")"
-    postgres_db="$(prompt_value "POSTGRES_DB" "$postgres_db")"
-    postgres_user="$(prompt_value "POSTGRES_USER" "$postgres_user")"
-    postgres_password="$(prompt_secret "POSTGRES_PASSWORD" "true")"
-    ha_webhook_secret="$(prompt_secret "HA_WEBHOOK_SECRET (inbound Home Assistant webhook secret)" "true")"
 
-    if prompt_yes_no "Enable OpenTelemetry OTLP push export?" "y"; then
-      otel_enabled="true"
-      otel_endpoint="$(prompt_value "OTEL_EXPORTER_OTLP_ENDPOINT" "$otel_endpoint")"
-    else
-      otel_enabled="false"
+    if prompt_yes_no "Customize advanced settings (subpath, PostgreSQL names, OpenTelemetry)?" "n"; then
+      base_path="$(prompt_value "NEXT_PUBLIC_BASE_PATH (leave blank for dedicated subdomain)" "$base_path")"
+      postgres_db="$(prompt_value "POSTGRES_DB" "$postgres_db")"
+      postgres_user="$(prompt_value "POSTGRES_USER" "$postgres_user")"
+      postgres_password="$(prompt_secret "POSTGRES_PASSWORD" "true")"
+      if prompt_yes_no "Enable OpenTelemetry OTLP push export?" "n"; then
+        otel_enabled="true"
+        otel_endpoint="$(prompt_value "OTEL_EXPORTER_OTLP_ENDPOINT" "$otel_endpoint")"
+      fi
     fi
 
-    if prompt_yes_no "Enable outbound Home Assistant completion callbacks?" "n"; then
-      ha_callback_enabled="true"
-      ha_base_url="$(prompt_value "HA_BASE_URL (local/LAN Home Assistant URL)" "$ha_base_url")"
-      ha_api_token="$(prompt_secret "HA_API_TOKEN (Home Assistant long-lived access token)" "false")"
-    fi
-  else
-    postgres_password="$(generate_secret)"
-    ha_webhook_secret="$(generate_secret)"
+    printf 'Note: Home Assistant integration can be configured securely later in the UI (Automations page) or %s/.env.\n' "$INSTALL_DIR" >/dev/tty
   fi
 
   database_url="postgresql+psycopg://${postgres_user}:${postgres_password}@postgres:5432/${postgres_db}"
@@ -910,6 +926,7 @@ prepare_env_file() {
   upsert_env_value "$target_env" "FRONTEND_IMAGE" "${DEFAULT_FRONTEND_REPO}:${IMAGE_TAG}"
   upsert_env_value "$target_env" "HOUSEHOLD_SLUG" "$household_slug"
   upsert_env_value "$target_env" "DEV_AUTH_BYPASS" "false"
+  upsert_env_value "$target_env" "APP_ENCRYPTION_KEY" "$app_encryption_key"
   upsert_env_value "$target_env" "POSTGRES_DB" "$postgres_db"
   upsert_env_value "$target_env" "POSTGRES_USER" "$postgres_user"
   upsert_env_value "$target_env" "POSTGRES_PASSWORD" "$postgres_password"
@@ -965,16 +982,46 @@ resolve_proxmox_defaults() {
   fi
 }
 
+validate_template_volid() {
+  local volid="${1:-}"
+  [[ "$volid" != *$'\n'* ]] \
+    && (( ${#volid} <= 255 )) \
+    && [[ "$volid" =~ ^[^[:space:]]+:vztmpl/debian-12-standard_[^[:space:]]+\.tar\.zst$ ]]
+}
+
 ensure_debian12_template() {
-  pveam update >/dev/null
+  # Reuse an already-downloaded local Debian 12 template first to avoid unnecessary network calls.
+  local local_volid=""
+  local_volid="$(
+    pveam list "$TEMPLATE_STORAGE" 2>/dev/null \
+      | awk '{print $1}' \
+      | grep -E '(^|:vztmpl/)debian-12-standard_.*_amd64\.tar\.zst$' \
+      | sort -V \
+      | tail -n 1 \
+      || true
+  )"
+  if [[ -n "$local_volid" ]]; then
+    if [[ "$local_volid" != *:vztmpl/* ]]; then
+      local_volid="${TEMPLATE_STORAGE}:vztmpl/${local_volid}"
+    fi
+    log_info "Reusing local LXC template: ${local_volid}"
+    printf '%s' "$local_volid"
+    return 0
+  fi
+
+  log_info "Updating Proxmox appliance template catalog..."
+  pveam update >&2
   local template_name
-  template_name="$(pveam available -section system | awk '/debian-12-standard_.*_amd64\.tar\.zst/ {print $2}' | sort -V | tail -n 1)"
+  template_name="$(
+    pveam available -section system \
+      | awk '/debian-12-standard_.*_amd64\.tar\.zst/ {print $2}' \
+      | sort -V \
+      | tail -n 1
+  )"
   [[ -n "$template_name" ]] || die "Unable to find a Debian 12 standard LXC template via pveam."
 
-  if ! pveam list "$TEMPLATE_STORAGE" | awk '{print $1}' | grep -Fq "${template_name}"; then
-    log_info "Downloading LXC template ${template_name} into ${TEMPLATE_STORAGE}..."
-    pveam download "$TEMPLATE_STORAGE" "$template_name"
-  fi
+  log_info "Downloading LXC template ${template_name} into ${TEMPLATE_STORAGE}..."
+  pveam download "$TEMPLATE_STORAGE" "$template_name" >&2
 
   printf '%s:vztmpl/%s' "$TEMPLATE_STORAGE" "$template_name"
 }
@@ -1150,13 +1197,15 @@ EOF
 
 print_dry_run_plan() {
   local staged_env="$1"
-  local app_env household_slug base_url base_path backend_image frontend_image
+  local app_env household_slug base_url base_path backend_image frontend_image otel_enabled ha_callback_enabled
   app_env="$(read_env_value "$staged_env" "APP_ENV")"
   household_slug="$(read_env_value "$staged_env" "HOUSEHOLD_SLUG")"
   base_url="$(read_env_value "$staged_env" "NEXT_PUBLIC_BASE_URL")"
   base_path="$(read_env_value "$staged_env" "NEXT_PUBLIC_BASE_PATH")"
   backend_image="$(read_env_value "$staged_env" "BACKEND_IMAGE")"
   frontend_image="$(read_env_value "$staged_env" "FRONTEND_IMAGE")"
+  otel_enabled="$(read_env_value "$staged_env" "OTEL_ENABLED")"
+  ha_callback_enabled="$(read_env_value "$staged_env" "HA_CALLBACK_ENABLED")"
 
   local build_mode_desc dns_flag=""
   if [[ "$BUILD_LOCAL" == "true" ]]; then
@@ -1183,6 +1232,8 @@ Build Mode:        ${build_mode_desc}
 APP_ENV:           ${app_env}
 HOUSEHOLD_SLUG:    ${household_slug}
 BASE_URL:          ${base_url}${base_path}
+OTEL_ENABLED:      ${otel_enabled}
+HA_CALLBACKS:      ${ha_callback_enabled} (configurable later in UI -> Automations)
 Docker Network:    alfheim_task_net (isolated bridge, zero exposed host ports)
 Env Permissions:   0600 (validated)
 
@@ -1231,7 +1282,8 @@ Next Step — Local HTTPS Reverse Proxy (LAN / Tailscale / VPN only):
   1. Attach your local HTTPS reverse proxy (Caddy, Nginx, or Traefik) to Docker network 'alfheim_task_net'.
   2. Strip client-supplied 'X-Forwarded-User' and 'X-Auth-Request-User' headers before injecting the authenticated user identity.
   3. Route UI & BFF traffic to http://frontend:3000, and route /mcp and /api/home-assistant/webhooks/trigger to http://backend:8000.
-  4. See docs/en/how-to/reverse-proxy.md and docs/en/reference/reverse-proxy-configs.md for ready-to-use snippets.
+  4. Configure Home Assistant anytime from the UI (Automations page, stored encrypted) or adjust advanced settings in ${INSTALL_DIR}/.env.
+  5. See docs/en/how-to/reverse-proxy.md and docs/en/reference/reverse-proxy-configs.md for ready-to-use snippets.
 ====================================================================
 EOF
 }
@@ -1275,6 +1327,9 @@ main() {
 
   local template_volid
   template_volid="$(ensure_debian12_template)"
+  if ! validate_template_volid "$template_volid"; then
+    die "Resolved invalid Proxmox LXC template identifier (length=${#template_volid}): ${template_volid}"
+  fi
 
   log_info "Creating unprivileged Debian 12 LXC ${CTID} (${CT_HOSTNAME}, net0=${NET0_SPEC})..."
   local -a pct_args=(
@@ -1308,4 +1363,6 @@ main() {
   print_post_install_summary "$CTID" "$assigned_ip" "$staged_env"
 }
 
-main "$@"
+if [[ "${ALFHEIM_INSTALLER_SOURCE_ONLY:-false}" != "true" ]]; then
+  main "$@"
+fi

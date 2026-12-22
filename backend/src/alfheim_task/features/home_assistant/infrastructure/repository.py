@@ -18,6 +18,7 @@ from alfheim_task.features.home_assistant.domain.models import (
     CallbackStatus,
     CallbackType,
     OutboundCallbackConfig,
+    StoredHomeAssistantSettings,
     TriggerAction,
     WebhookEvent,
     WebhookEventOutcome,
@@ -28,6 +29,7 @@ from alfheim_task.features.home_assistant.domain.repository import (
 )
 from alfheim_task.features.home_assistant.infrastructure.models import (
     AutomationRuleRecord,
+    HomeAssistantSettingsRecord,
     WebhookEventRecord,
 )
 
@@ -157,6 +159,32 @@ def event_to_record(event: WebhookEvent) -> WebhookEventRecord:
         detail=event.detail,
         received_at=event.received_at,
         processed_at=event.processed_at,
+    )
+
+
+def settings_from_record(record: HomeAssistantSettingsRecord) -> StoredHomeAssistantSettings:
+    """Convert a SQLAlchemy HomeAssistantSettingsRecord into a domain model."""
+    return StoredHomeAssistantSettings(
+        household_slug=record.household_slug,
+        base_url=record.base_url,
+        callback_enabled=record.callback_enabled,
+        api_token_encrypted=record.api_token_encrypted,
+        webhook_secret_encrypted=record.webhook_secret_encrypted,
+        updated_by=record.updated_by,
+        updated_at=record.updated_at,
+    )
+
+
+def settings_to_record(settings: StoredHomeAssistantSettings) -> HomeAssistantSettingsRecord:
+    """Convert a domain StoredHomeAssistantSettings into a SQLAlchemy ORM record."""
+    return HomeAssistantSettingsRecord(
+        household_slug=settings.household_slug,
+        base_url=settings.base_url,
+        callback_enabled=settings.callback_enabled,
+        api_token_encrypted=settings.api_token_encrypted,
+        webhook_secret_encrypted=settings.webhook_secret_encrypted,
+        updated_by=settings.updated_by,
+        updated_at=settings.updated_at,
     )
 
 
@@ -400,3 +428,33 @@ class SqlAlchemyAutomationRepository:
         rows_result = await self._session.execute(rows_stmt)
         items = [event_from_record(record) for record in rows_result.scalars().all()]
         return items, total
+
+    async def get_settings(self, household_slug: str) -> StoredHomeAssistantSettings | None:
+        stmt = select(HomeAssistantSettingsRecord).where(
+            HomeAssistantSettingsRecord.household_slug == household_slug,
+        )
+        result = await self._session.execute(stmt)
+        record = result.scalar_one_or_none()
+        return settings_from_record(record) if record is not None else None
+
+    async def upsert_settings(
+        self,
+        settings: StoredHomeAssistantSettings,
+    ) -> StoredHomeAssistantSettings:
+        stmt = select(HomeAssistantSettingsRecord).where(
+            HomeAssistantSettingsRecord.household_slug == settings.household_slug,
+        )
+        result = await self._session.execute(stmt)
+        record = result.scalar_one_or_none()
+        if record is None:
+            record = settings_to_record(settings)
+            self._session.add(record)
+        else:
+            record.base_url = settings.base_url
+            record.callback_enabled = settings.callback_enabled
+            record.api_token_encrypted = settings.api_token_encrypted
+            record.webhook_secret_encrypted = settings.webhook_secret_encrypted
+            record.updated_by = settings.updated_by
+            record.updated_at = settings.updated_at
+        await self._session.commit()
+        return settings_from_record(record)

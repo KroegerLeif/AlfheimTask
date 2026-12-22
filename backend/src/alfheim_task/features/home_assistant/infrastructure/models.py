@@ -175,3 +175,17 @@ class WebhookEventRecord(Base):
     detail: Mapped[str | None] = mapped_column(Text, nullable=True)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class HomeAssistantSettingsRecord(Base):
+    """Household-scoped Home Assistant connection overrides with encrypted credentials."""
+
+    __tablename__ = "ha_integration_settings"
+
+    household_slug: Mapped[str] = mapped_column(String(64), primary_key=True)
+    base_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    callback_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    api_token_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    webhook_secret_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_by: Mapped[str] = mapped_column(String(100), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
