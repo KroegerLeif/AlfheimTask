@@ -132,3 +132,12 @@ jobs:
 
       - name: Verify versions.toml alignment
         run: uv run --no-project --python 3.13 python scripts/check_versions.py
+
+      - name: Check Proxmox installer shell syntax and lint
+        run: |
+          bash -n scripts/proxmox-install.sh
+          bash -n scripts/test_proxmox_install.sh
+          shellcheck scripts/proxmox-install.sh scripts/test_proxmox_install.sh
+
+      - name: Run Proxmox installer offline test suite
+        run: bash scripts/test_proxmox_install.sh
