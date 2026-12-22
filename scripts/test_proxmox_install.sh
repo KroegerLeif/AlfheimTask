@@ -94,6 +94,15 @@ fi
 assert_success "generated production .env passes --validate-env" \
   bash "$INSTALLER" --validate-env "$generated_env"
 
+if grep -q '^OTEL_ENABLED=false$' "$generated_env" \
+  && grep -q '^HA_CALLBACK_ENABLED=false$' "$generated_env" \
+  && grep -q '^HA_WEBHOOK_SECRET=$' "$generated_env" \
+  && grep -Eq '^APP_ENCRYPTION_KEY=[0-9a-f]{64}$' "$generated_env"; then
+  pass "generated .env sets minimal defaults (OTEL/HA off, auto-generated APP_ENCRYPTION_KEY)"
+else
+  fail "generated .env missing expected minimal defaults or 64-hex APP_ENCRYPTION_KEY"
+fi
+
 assert_output_contains \
   "static IP mode sets CIDR, gateway, VLAN, and DNS" \
   "Network (net0):    name=eth0,bridge=vmbr0,ip=192.168.10.50/24,gw=192.168.10.1,tag=20" \
@@ -184,17 +193,40 @@ env_ha_secret="${TMP_DIR}/ha-secret.env"
 make_env_copy "$env_ha_secret"
 sed 's/^HA_WEBHOOK_SECRET=.*/HA_WEBHOOK_SECRET=change-me/' "$env_ha_secret" > "${env_ha_secret}.tmp" && mv "${env_ha_secret}.tmp" "$env_ha_secret"
 assert_failure \
-  "rejects placeholder HA_WEBHOOK_SECRET in production" \
-  "HA_WEBHOOK_SECRET must be set to a non-placeholder secret" \
+  "rejects literal placeholder HA_WEBHOOK_SECRET in production" \
+  "HA_WEBHOOK_SECRET must not be set to the placeholder 'change-me'" \
   bash "$INSTALLER" --validate-env "$env_ha_secret"
+
+env_short_enc="${TMP_DIR}/short-enc.env"
+make_env_copy "$env_short_enc"
+sed 's/^APP_ENCRYPTION_KEY=.*/APP_ENCRYPTION_KEY=too-short/' "$env_short_enc" > "${env_short_enc}.tmp" && mv "${env_short_enc}.tmp" "$env_short_enc"
+assert_failure \
+  "rejects short APP_ENCRYPTION_KEY in production" \
+  "APP_ENCRYPTION_KEY must be at least 32 characters" \
+  bash "$INSTALLER" --validate-env "$env_short_enc"
+
+env_blank_enc="${TMP_DIR}/blank-enc.env"
+make_env_copy "$env_blank_enc"
+sed 's/^APP_ENCRYPTION_KEY=.*/APP_ENCRYPTION_KEY=/' "$env_blank_enc" > "${env_blank_enc}.tmp" && mv "${env_blank_enc}.tmp" "$env_blank_enc"
+assert_success \
+  "allows blank APP_ENCRYPTION_KEY for .env-only production deployments" \
+  bash "$INSTALLER" --validate-env "$env_blank_enc"
 
 env_ha_callback="${TMP_DIR}/ha-callback.env"
 make_env_copy "$env_ha_callback"
 sed -e 's/^HA_CALLBACK_ENABLED=.*/HA_CALLBACK_ENABLED=true/' -e 's/^HA_API_TOKEN=.*/HA_API_TOKEN=change-me/' "$env_ha_callback" > "${env_ha_callback}.tmp" && mv "${env_ha_callback}.tmp" "$env_ha_callback"
 assert_failure \
   "rejects placeholder HA_API_TOKEN when HA_CALLBACK_ENABLED=true in production" \
-  "HA_API_TOKEN must be set to a non-placeholder token" \
+  "HA_API_TOKEN must not be set to the placeholder 'change-me'" \
   bash "$INSTALLER" --validate-env "$env_ha_callback"
+
+env_ha_callback_blank="${TMP_DIR}/ha-callback-blank.env"
+make_env_copy "$env_ha_callback_blank"
+sed -e 's/^HA_CALLBACK_ENABLED=.*/HA_CALLBACK_ENABLED=true/' -e 's/^HA_API_TOKEN=.*/HA_API_TOKEN=/' "$env_ha_callback_blank" > "${env_ha_callback_blank}.tmp" && mv "${env_ha_callback_blank}.tmp" "$env_ha_callback_blank"
+assert_failure \
+  "rejects blank HA_API_TOKEN when HA_CALLBACK_ENABLED=true in production" \
+  "HA_API_TOKEN must be set to a non-placeholder token" \
+  bash "$INSTALLER" --validate-env "$env_ha_callback_blank"
 
 env_bad_network="${TMP_DIR}/bad-network.env"
 make_env_copy "$env_bad_network"
@@ -230,8 +262,92 @@ cp "${REPO_ROOT}/.env.example" "$env_from_example_prod"
 sed 's/^APP_ENV=.*/APP_ENV=production/' "$env_from_example_prod" > "${env_from_example_prod}.tmp" && mv "${env_from_example_prod}.tmp" "$env_from_example_prod"
 assert_failure \
   "unmodified .env.example switched to production is rejected" \
-  "HA_WEBHOOK_SECRET must be set to a non-placeholder secret" \
+  "POSTGRES_PASSWORD must be set to a non-placeholder secret" \
   bash "$INSTALLER" --validate-env "$env_from_example_prod"
+
+# Mock-Proxmox tests for ensure_debian12_template() stdout isolation and local-first reuse.
+mock_local_bin="${TMP_DIR}/mock-local-bin"
+mkdir -p "$mock_local_bin"
+cat > "${mock_local_bin}/pveam" <<'EOF'
+#!/usr/bin/env bash
+case "${1:-}" in
+  list)
+    printf 'NAME                                                     SIZE\n'
+    printf 'local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst    124.21MB\n'
+    ;;
+  update|download)
+    printf 'UNEXPECTED_NETWORK_CALL: %s\n' "$*" >&2
+    exit 99
+    ;;
+  *)
+    exit 1
+    ;;
+esac
+EOF
+chmod +x "${mock_local_bin}/pveam"
+
+local_stdout=""
+local_stderr="${TMP_DIR}/local-template.stderr"
+if local_stdout="$(
+  PATH="${mock_local_bin}:${PATH}" \
+  ALFHEIM_INSTALLER_SOURCE_ONLY=true \
+  bash -c 'source "$1"; ensure_debian12_template' _ "$INSTALLER" 2>"$local_stderr"
+)"; then
+  if [[ "$local_stdout" == "local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst" ]] \
+    && (( ${#local_stdout} <= 255 )) \
+    && grep -q 'Reusing local LXC template' "$local_stderr"; then
+    pass "ensure_debian12_template reuses local template cleanly without stdout pollution"
+  else
+    fail "ensure_debian12_template local hit returned unexpected stdout='${local_stdout}'"
+  fi
+else
+  fail "ensure_debian12_template local hit failed unexpectedly: $(cat "$local_stderr")"
+fi
+
+mock_remote_bin="${TMP_DIR}/mock-remote-bin"
+mkdir -p "$mock_remote_bin"
+cat > "${mock_remote_bin}/pveam" <<'EOF'
+#!/usr/bin/env bash
+case "${1:-}" in
+  list)
+    printf 'NAME SIZE\n'
+    ;;
+  update)
+    printf 'update successful: fetched 400+ characters of catalog metadata %0300d\n' 0
+    ;;
+  available)
+    printf 'system debian-12-standard_12.11-1_amd64.tar.zst\n'
+    printf 'system debian-12-standard_12.12-1_amd64.tar.zst\n'
+    ;;
+  download)
+    printf 'downloading http://download.proxmox.com/images/system/%s\n' "$3"
+    printf 'progress: %0300d\n' 100
+    printf 'download finished\n'
+    ;;
+  *)
+    exit 1
+    ;;
+esac
+EOF
+chmod +x "${mock_remote_bin}/pveam"
+
+remote_stdout=""
+remote_stderr="${TMP_DIR}/remote-template.stderr"
+if remote_stdout="$(
+  PATH="${mock_remote_bin}:${PATH}" \
+  ALFHEIM_INSTALLER_SOURCE_ONLY=true \
+  bash -c 'source "$1"; ensure_debian12_template' _ "$INSTALLER" 2>"$remote_stderr"
+)"; then
+  if [[ "$remote_stdout" == "local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst" ]] \
+    && (( ${#remote_stdout} <= 255 )) \
+    && grep -q 'download finished' "$remote_stderr"; then
+    pass "ensure_debian12_template routes noisy pveam download output to stderr and returns clean volid"
+  else
+    fail "ensure_debian12_template remote download leaked stdout='${remote_stdout}'"
+  fi
+else
+  fail "ensure_debian12_template remote download failed unexpectedly: $(cat "$remote_stderr")"
+fi
 
 printf '\nSummary: %d tests run, %d failed.\n' "$TESTS_RUN" "$TESTS_FAILED"
 if (( TESTS_FAILED > 0 )); then
