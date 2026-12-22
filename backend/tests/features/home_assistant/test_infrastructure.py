@@ -19,6 +19,7 @@ from alfheim_task.features.home_assistant.domain import (
     EventListFilter,
     OutboundCallbackConfig,
     RuleListFilter,
+    StoredHomeAssistantSettings,
     WebhookEvent,
     WebhookEventOutcome,
 )
@@ -33,6 +34,8 @@ from alfheim_task.features.home_assistant.infrastructure.repository import (
     event_to_record,
     rule_from_record,
     rule_to_record,
+    settings_from_record,
+    settings_to_record,
 )
 
 
@@ -40,12 +43,15 @@ class TestHomeAssistantInfrastructure(unittest.IsolatedAsyncioTestCase):
     def test_metadata_registers_ha_tables_constraints_and_postgres_ddl(self) -> None:
         self.assertIn("ha_automation_rules", Base.metadata.tables)
         self.assertIn("ha_webhook_events", Base.metadata.tables)
+        self.assertIn("ha_integration_settings", Base.metadata.tables)
 
         rules_table = Base.metadata.tables["ha_automation_rules"]
         events_table = Base.metadata.tables["ha_webhook_events"]
+        settings_table = Base.metadata.tables["ha_integration_settings"]
 
         self.assertEqual(rules_table.primary_key.name, "pk_ha_automation_rules")
         self.assertEqual(events_table.primary_key.name, "pk_ha_webhook_events")
+        self.assertEqual(settings_table.primary_key.name, "pk_ha_integration_settings")
 
         rule_checks = {
             c.name for c in rules_table.constraints if c.name and c.name.startswith("ck_")
@@ -74,10 +80,12 @@ class TestHomeAssistantInfrastructure(unittest.IsolatedAsyncioTestCase):
         dialect = postgresql.dialect()
         rules_ddl = str(CreateTable(rules_table).compile(dialect=dialect))
         events_ddl = str(CreateTable(events_table).compile(dialect=dialect))
+        settings_ddl = str(CreateTable(settings_table).compile(dialect=dialect))
         self.assertIn("CREATE TABLE ha_automation_rules", rules_ddl)
         self.assertIn("ON DELETE SET NULL", rules_ddl)
         self.assertIn("CREATE TABLE ha_webhook_events", events_ddl)
         self.assertIn("REFERENCES ha_automation_rules", events_ddl)
+        self.assertIn("CREATE TABLE ha_integration_settings", settings_ddl)
 
     def test_list_statements_compile_household_scope_and_ordering(self) -> None:
         rule_stmt = build_rule_list_statement(
@@ -138,6 +146,20 @@ class TestHomeAssistantInfrastructure(unittest.IsolatedAsyncioTestCase):
             detail="Created chore",
         )
         self.assertEqual(event_from_record(event_to_record(event)), event)
+
+        stored_settings = StoredHomeAssistantSettings(
+            household_slug="dobby",
+            base_url="http://192.168.10.20:8123",
+            callback_enabled=True,
+            api_token_encrypted="enc:v1:token",
+            webhook_secret_encrypted="enc:v1:secret",
+            updated_by="alice",
+            updated_at=now,
+        )
+        self.assertEqual(
+            settings_from_record(settings_to_record(stored_settings)),
+            stored_settings,
+        )
 
     async def test_repository_handles_unique_conflicts_on_rule_and_event_reservation(self) -> None:
         now = datetime(2026, 6, 1, 9, 0, tzinfo=UTC)

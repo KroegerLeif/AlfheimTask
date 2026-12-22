@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from alfheim_task.core.home_assistant import validate_service_target, validate_webhook_id
@@ -26,6 +26,12 @@ MAX_IDEMPOTENCY_KEY_LENGTH = 160
 MAX_SOURCE_LENGTH = 100
 MAX_WEBHOOK_ID_LENGTH = 128
 MAX_SERVICE_SEGMENT_LENGTH = 64
+MAX_BASE_URL_LENGTH = 512
+MIN_WEBHOOK_SECRET_LENGTH = 16
+MIN_API_TOKEN_LENGTH = 8
+
+SettingSource = Literal["database", "env"]
+SecretSource = Literal["database", "env", "none"]
 
 _EXTERNAL_KEY_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._:-]{0,127}$")
 
@@ -396,3 +402,43 @@ class WebhookEvent:
         if chore_id is not None:
             self.chore_id = chore_id
         self.detail = detail
+
+
+@dataclass(slots=True)
+class StoredHomeAssistantSettings:
+    """Household-scoped DB overrides for Home Assistant integration with encrypted secrets."""
+
+    household_slug: str
+    base_url: str | None
+    callback_enabled: bool | None
+    api_token_encrypted: str | None
+    webhook_secret_encrypted: str | None
+    updated_by: str
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class HomeAssistantSettingsView:
+    """Non-secret effective view of household Home Assistant settings and override sources."""
+
+    base_url: str
+    base_url_source: SettingSource
+    callback_enabled: bool
+    callback_enabled_source: SettingSource
+    api_token_configured: bool
+    api_token_source: SecretSource
+    webhook_secret_configured: bool
+    webhook_secret_source: SecretSource
+    encryption_available: bool
+    updated_by: str | None
+    updated_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class EffectiveHomeAssistantRuntimeConfig:
+    """Internal runtime-only resolved HA configuration; never serialize to API responses."""
+
+    base_url: str
+    callback_enabled: bool
+    api_token: str
+    webhook_secret: str

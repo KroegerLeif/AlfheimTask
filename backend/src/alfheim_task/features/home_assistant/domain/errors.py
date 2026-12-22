@@ -37,3 +37,11 @@ class WebhookIdempotencyConflictError(HomeAssistantDomainError):
 
 class WebhookHouseholdMismatchError(HomeAssistantDomainError):
     """Raised when an inbound webhook specifies a household_slug outside this deployment."""
+
+
+class IntegrationEncryptionUnavailableError(HomeAssistantDomainError):
+    """Raised when saving or decrypting HA secrets without APP_ENCRYPTION_KEY configured."""
+
+
+class IntegrationDecryptionError(HomeAssistantDomainError):
+    """Raised when a stored encrypted Home Assistant secret cannot be authenticated."""

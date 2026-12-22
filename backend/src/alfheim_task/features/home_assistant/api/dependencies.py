@@ -22,6 +22,8 @@ from alfheim_task.features.home_assistant.domain.errors import (
     AutomationRuleNotFoundError,
     AutomationValidationError,
     HomeAssistantDomainError,
+    IntegrationDecryptionError,
+    IntegrationEncryptionUnavailableError,
     WebhookAuthenticationError,
     WebhookHouseholdMismatchError,
     WebhookIdempotencyConflictError,
@@ -51,10 +53,16 @@ def _extract_webhook_secret(request: Request, *, header_name: str) -> str | None
     return None
 
 
-def verify_ha_webhook_auth(request: Request) -> AuthContext:
-    """Authenticate an inbound Home Assistant webhook using constant-time secret comparison."""
+async def verify_ha_webhook_auth(request: Request) -> AuthContext:
+    """Authenticate an inbound Home Assistant webhook using dynamic DB-over-.env secret lookup."""
     settings: Settings = request.app.state.settings
-    expected_secret = settings.ha_webhook_secret.strip()
+    scope: HomeAssistantServiceScope = request.app.state.home_assistant_service_scope
+    with translate_home_assistant_errors():
+        async with scope() as service:
+            expected_secret = await service.resolve_webhook_secret(
+                settings.household_slug,
+                fallback_secret=settings.ha_webhook_secret,
+            )
     if not expected_secret:
         raise map_home_assistant_domain_error(
             WebhookUnconfiguredError("Inbound Home Assistant webhook secret is not configured")
@@ -92,6 +100,10 @@ def map_home_assistant_domain_error(exc: HomeAssistantDomainError) -> AlfheimErr
         return AlfheimError(exc.message, code="webhook_household_mismatch", status_code=403)
     if isinstance(exc, WebhookUnconfiguredError):
         return AlfheimError(exc.message, code="ha_webhook_unconfigured", status_code=503)
+    if isinstance(exc, IntegrationEncryptionUnavailableError):
+        return AlfheimError(exc.message, code="ha_encryption_unavailable", status_code=503)
+    if isinstance(exc, IntegrationDecryptionError):
+        return AlfheimError(exc.message, code="ha_secret_decryption_failed", status_code=500)
     return AlfheimError(exc.message, code="home_assistant_error", status_code=400)
 
 

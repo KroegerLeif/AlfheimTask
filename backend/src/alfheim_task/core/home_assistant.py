@@ -168,6 +168,8 @@ class HomeAssistantClient(Protocol):
         self,
         webhook_id: str,
         payload: Mapping[str, Any],
+        *,
+        base_url: str | None = None,
     ) -> HomeAssistantDeliveryResult:
         """Invoke a Home Assistant webhook endpoint (/api/webhook/<id>)."""
 
@@ -176,6 +178,9 @@ class HomeAssistantClient(Protocol):
         domain: str,
         service: str,
         payload: Mapping[str, Any],
+        *,
+        base_url: str | None = None,
+        api_token: str | None = None,
     ) -> HomeAssistantDeliveryResult:
         """Invoke a Home Assistant service (/api/services/<domain>/<service>)."""
 
@@ -242,10 +247,17 @@ class HttpxHomeAssistantClient:
         self,
         webhook_id: str,
         payload: Mapping[str, Any],
+        *,
+        base_url: str | None = None,
     ) -> HomeAssistantDeliveryResult:
         """POST JSON payload to {HA_BASE_URL}/api/webhook/{webhook_id}."""
         safe_id = validate_webhook_id(webhook_id)
-        url = f"{self._base_url}/api/webhook/{safe_id}"
+        effective_base_url = (
+            validate_ha_base_url(base_url, allowed_hosts=self._allowed_hosts)
+            if base_url is not None
+            else self._base_url
+        )
+        url = f"{effective_base_url}/api/webhook/{safe_id}"
         return await self._post_with_retries(
             callback_type="webhook",
             url=url,
@@ -258,10 +270,14 @@ class HttpxHomeAssistantClient:
         domain: str,
         service: str,
         payload: Mapping[str, Any],
+        *,
+        base_url: str | None = None,
+        api_token: str | None = None,
     ) -> HomeAssistantDeliveryResult:
         """POST JSON payload to {HA_BASE_URL}/api/services/{domain}/{service}."""
         safe_domain, safe_service = validate_service_target(domain, service)
-        if not self._api_token:
+        effective_token = api_token.strip() if api_token is not None else self._api_token
+        if not effective_token:
             self._record_metrics(
                 callback_type="service",
                 outcome="skipped_unconfigured",
@@ -279,9 +295,14 @@ class HttpxHomeAssistantClient:
                 error="HA_API_TOKEN is not configured",
             )
 
-        url = f"{self._base_url}/api/services/{safe_domain}/{safe_service}"
+        effective_base_url = (
+            validate_ha_base_url(base_url, allowed_hosts=self._allowed_hosts)
+            if base_url is not None
+            else self._base_url
+        )
+        url = f"{effective_base_url}/api/services/{safe_domain}/{safe_service}"
         headers = {
-            "Authorization": f"Bearer {self._api_token}",
+            "Authorization": f"Bearer {effective_token}",
             "Content-Type": "application/json",
         }
         return await self._post_with_retries(

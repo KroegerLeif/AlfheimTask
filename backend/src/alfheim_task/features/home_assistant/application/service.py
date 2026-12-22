@@ -17,9 +17,18 @@ from opentelemetry.metrics import MeterProvider
 from opentelemetry.trace import TracerProvider
 
 from alfheim_task.core.auth import AuthContext
+from alfheim_task.core.crypto import (
+    EncryptionNotConfiguredError,
+    SecretCipher,
+    SecretDecryptionError,
+)
 from alfheim_task.core.database import DatabaseLifecycle, DatabaseManager
 from alfheim_task.core.errors import DatabaseUnavailableError
-from alfheim_task.core.home_assistant import HomeAssistantClient, HomeAssistantDeliveryResult
+from alfheim_task.core.home_assistant import (
+    HomeAssistantClient,
+    HomeAssistantDeliveryResult,
+    validate_ha_base_url,
+)
 from alfheim_task.features.chores.application.dto import (
     UNSET,
     CompleteChoreResult,
@@ -54,20 +63,30 @@ from alfheim_task.features.home_assistant.application.dto import (
     RuleListResult,
     TestRuleCommand,
     TestRuleResult,
+    UpdateHomeAssistantSettingsCommand,
     UpdateRuleCommand,
 )
 from alfheim_task.features.home_assistant.domain.errors import (
     AutomationRuleConflictError,
     AutomationRuleNotFoundError,
     AutomationValidationError,
+    IntegrationDecryptionError,
+    IntegrationEncryptionUnavailableError,
     WebhookHouseholdMismatchError,
     WebhookIdempotencyConflictError,
 )
 from alfheim_task.features.home_assistant.domain.models import (
+    MIN_API_TOKEN_LENGTH,
+    MIN_WEBHOOK_SECRET_LENGTH,
     AutomationRule,
     CallbackStatus,
     CallbackType,
+    EffectiveHomeAssistantRuntimeConfig,
+    HomeAssistantSettingsView,
     OutboundCallbackConfig,
+    SecretSource,
+    SettingSource,
+    StoredHomeAssistantSettings,
     TriggerAction,
     WebhookEvent,
     WebhookEventOutcome,
@@ -212,6 +231,11 @@ class HomeAssistantService:
         ha_client: HomeAssistantClient | None = None,
         callback_enabled: bool = False,
         allow_auto_create_rules: bool = False,
+        env_base_url: str = "http://homeassistant.local:8123",
+        env_api_token: str = "",
+        env_webhook_secret: str = "",
+        allowed_hosts: tuple[str, ...] = (),
+        secret_cipher: SecretCipher | None = None,
         clock: Clock | None = None,
         tracer_provider: TracerProvider | None = None,
         meter_provider: MeterProvider | None = None,
@@ -221,6 +245,11 @@ class HomeAssistantService:
         self._ha_client = ha_client
         self._callback_enabled = callback_enabled
         self._allow_auto_create_rules = allow_auto_create_rules
+        self._env_base_url = env_base_url.strip().rstrip("/")
+        self._env_api_token = env_api_token.strip()
+        self._env_webhook_secret = env_webhook_secret.strip()
+        self._allowed_hosts = allowed_hosts
+        self._secret_cipher = secret_cipher
         self._clock = clock or _utc_now
         self._tracer = (
             tracer_provider.get_tracer("alfheim_task.home_assistant")
@@ -239,6 +268,245 @@ class HomeAssistantService:
 
     def _now(self) -> datetime:
         return ensure_utc(self._clock(), field_name="clock")
+
+    def _secret_aad(self, household_slug: str, field_name: str) -> str:
+        return f"{household_slug}:{field_name}"
+
+    def _encrypt_secret(self, plaintext: str, *, household_slug: str, field_name: str) -> str:
+        if self._secret_cipher is None or not self._secret_cipher.is_configured:
+            raise IntegrationEncryptionUnavailableError(
+                "APP_ENCRYPTION_KEY must be configured on the server before saving secrets"
+            )
+        try:
+            return self._secret_cipher.encrypt(
+                plaintext,
+                aad=self._secret_aad(household_slug, field_name),
+            )
+        except EncryptionNotConfiguredError as exc:
+            raise IntegrationEncryptionUnavailableError(str(exc)) from exc
+
+    def _decrypt_secret(self, ciphertext: str, *, household_slug: str, field_name: str) -> str:
+        if self._secret_cipher is None or not self._secret_cipher.is_configured:
+            raise IntegrationEncryptionUnavailableError(
+                "APP_ENCRYPTION_KEY is required to decrypt stored Home Assistant secrets"
+            )
+        try:
+            return self._secret_cipher.decrypt(
+                ciphertext,
+                aad=self._secret_aad(household_slug, field_name),
+            )
+        except EncryptionNotConfiguredError as exc:
+            raise IntegrationEncryptionUnavailableError(str(exc)) from exc
+        except SecretDecryptionError as exc:
+            raise IntegrationDecryptionError(
+                f"Failed to decrypt stored Home Assistant {field_name}; verify APP_ENCRYPTION_KEY"
+            ) from exc
+
+    def _build_settings_view(
+        self,
+        stored: StoredHomeAssistantSettings | None,
+    ) -> HomeAssistantSettingsView:
+        if stored is not None and stored.base_url is not None:
+            effective_base_url = stored.base_url
+            base_url_source: SettingSource = "database"
+        else:
+            effective_base_url = self._env_base_url
+            base_url_source = "env"
+
+        if stored is not None and stored.callback_enabled is not None:
+            effective_callback_enabled = stored.callback_enabled
+            callback_source: SettingSource = "database"
+        else:
+            effective_callback_enabled = self._callback_enabled
+            callback_source = "env"
+
+        if stored is not None and stored.api_token_encrypted is not None:
+            api_token_configured = True
+            api_token_source: SecretSource = "database"
+        elif self._env_api_token:
+            api_token_configured = True
+            api_token_source = "env"
+        else:
+            api_token_configured = False
+            api_token_source = "none"
+
+        if stored is not None and stored.webhook_secret_encrypted is not None:
+            webhook_secret_configured = True
+            webhook_secret_source: SecretSource = "database"
+        elif self._env_webhook_secret:
+            webhook_secret_configured = True
+            webhook_secret_source = "env"
+        else:
+            webhook_secret_configured = False
+            webhook_secret_source = "none"
+
+        return HomeAssistantSettingsView(
+            base_url=effective_base_url,
+            base_url_source=base_url_source,
+            callback_enabled=effective_callback_enabled,
+            callback_enabled_source=callback_source,
+            api_token_configured=api_token_configured,
+            api_token_source=api_token_source,
+            webhook_secret_configured=webhook_secret_configured,
+            webhook_secret_source=webhook_secret_source,
+            encryption_available=bool(
+                self._secret_cipher is not None and self._secret_cipher.is_configured
+            ),
+            updated_by=stored.updated_by if stored is not None else None,
+            updated_at=stored.updated_at if stored is not None else None,
+        )
+
+    async def get_integration_settings(self, auth: AuthContext) -> HomeAssistantSettingsView:
+        """Return effective Home Assistant settings and sources without exposing secrets."""
+        stored = await self._repository.get_settings(auth.household_slug)
+        return self._build_settings_view(stored)
+
+    async def update_integration_settings(
+        self,
+        auth: AuthContext,
+        cmd: UpdateHomeAssistantSettingsCommand,
+    ) -> HomeAssistantSettingsView:
+        """Validate, encrypt secrets at rest, and persist DB-over-.env HA settings overrides."""
+        existing = await self._repository.get_settings(auth.household_slug)
+        next_base_url = existing.base_url if existing is not None else None
+        next_callback_enabled = existing.callback_enabled if existing is not None else None
+        next_api_token_enc = existing.api_token_encrypted if existing is not None else None
+        next_webhook_secret_enc = (
+            existing.webhook_secret_encrypted if existing is not None else None
+        )
+
+        if cmd.base_url is not UNSET:
+            if cmd.base_url is None:
+                next_base_url = None
+            else:
+                try:
+                    next_base_url = validate_ha_base_url(
+                        cmd.base_url,
+                        allowed_hosts=self._allowed_hosts,
+                    )
+                except ValueError as exc:
+                    raise AutomationValidationError(str(exc)) from exc
+
+        if cmd.callback_enabled is not UNSET:
+            next_callback_enabled = cmd.callback_enabled
+
+        if cmd.api_token is not UNSET:
+            if cmd.api_token is None:
+                next_api_token_enc = None
+            else:
+                candidate = cmd.api_token.strip()
+                if not candidate or candidate.lower() == "change-me":
+                    raise AutomationValidationError(
+                        "api_token must not be blank or the placeholder 'change-me'"
+                    )
+                if len(candidate) < MIN_API_TOKEN_LENGTH:
+                    raise AutomationValidationError(
+                        f"api_token must be at least {MIN_API_TOKEN_LENGTH} characters"
+                    )
+                next_api_token_enc = self._encrypt_secret(
+                    candidate,
+                    household_slug=auth.household_slug,
+                    field_name="api_token",
+                )
+
+        if cmd.webhook_secret is not UNSET:
+            if cmd.webhook_secret is None:
+                next_webhook_secret_enc = None
+            else:
+                candidate = cmd.webhook_secret.strip()
+                if not candidate or candidate.lower() == "change-me":
+                    raise AutomationValidationError(
+                        "webhook_secret must not be blank or the placeholder 'change-me'"
+                    )
+                if len(candidate) < MIN_WEBHOOK_SECRET_LENGTH:
+                    raise AutomationValidationError(
+                        f"webhook_secret must be at least {MIN_WEBHOOK_SECRET_LENGTH} characters"
+                    )
+                next_webhook_secret_enc = self._encrypt_secret(
+                    candidate,
+                    household_slug=auth.household_slug,
+                    field_name="webhook_secret",
+                )
+
+        updated = StoredHomeAssistantSettings(
+            household_slug=auth.household_slug,
+            base_url=next_base_url,
+            callback_enabled=next_callback_enabled,
+            api_token_encrypted=next_api_token_enc,
+            webhook_secret_encrypted=next_webhook_secret_enc,
+            updated_by=auth.user_id,
+            updated_at=self._now(),
+        )
+        persisted = await self._repository.upsert_settings(updated)
+        logger.info(
+            "Updated Home Assistant integration settings for household=%s by=%s",
+            auth.household_slug,
+            auth.user_id,
+        )
+        return self._build_settings_view(persisted)
+
+    async def resolve_webhook_secret(
+        self,
+        household_slug: str,
+        *,
+        fallback_secret: str | None = None,
+    ) -> str:
+        """Resolve effective inbound webhook secret using DB-over-.env precedence."""
+        stored = await self._repository.get_settings(household_slug)
+        if stored is not None and stored.webhook_secret_encrypted is not None:
+            return self._decrypt_secret(
+                stored.webhook_secret_encrypted,
+                household_slug=household_slug,
+                field_name="webhook_secret",
+            )
+        if fallback_secret is not None:
+            return fallback_secret.strip()
+        return self._env_webhook_secret
+
+    async def resolve_runtime_config(
+        self,
+        household_slug: str,
+        *,
+        include_webhook_secret: bool = False,
+    ) -> EffectiveHomeAssistantRuntimeConfig:
+        """Resolve effective runtime HA settings using DB-over-.env precedence."""
+        stored = await self._repository.get_settings(household_slug)
+        effective_base_url = (
+            stored.base_url
+            if stored is not None and stored.base_url is not None
+            else self._env_base_url
+        )
+        effective_callback_enabled = (
+            stored.callback_enabled
+            if stored is not None and stored.callback_enabled is not None
+            else self._callback_enabled
+        )
+        effective_api_token = (
+            self._decrypt_secret(
+                stored.api_token_encrypted,
+                household_slug=household_slug,
+                field_name="api_token",
+            )
+            if stored is not None and stored.api_token_encrypted is not None
+            else self._env_api_token
+        )
+        effective_webhook_secret = ""
+        if include_webhook_secret:
+            effective_webhook_secret = (
+                self._decrypt_secret(
+                    stored.webhook_secret_encrypted,
+                    household_slug=household_slug,
+                    field_name="webhook_secret",
+                )
+                if stored is not None and stored.webhook_secret_encrypted is not None
+                else self._env_webhook_secret
+            )
+        return EffectiveHomeAssistantRuntimeConfig(
+            base_url=effective_base_url,
+            callback_enabled=effective_callback_enabled,
+            api_token=effective_api_token,
+            webhook_secret=effective_webhook_secret,
+        )
 
     async def create_rule(self, auth: AuthContext, cmd: CreateRuleCommand) -> AutomationRule:
         """Create a household automation rule, verifying linked chore ownership via ChoreService."""
@@ -934,7 +1202,23 @@ class HomeAssistantService:
         payload: dict[str, Any],
     ) -> HomeAssistantDeliveryResult:
         now = self._now()
-        if not self._callback_enabled:
+        try:
+            runtime_config = await self.resolve_runtime_config(rule.household_slug)
+        except Exception as exc:
+            logger.exception(
+                "Failed to resolve Home Assistant runtime config for rule %s",
+                rule.id,
+            )
+            delivery = HomeAssistantDeliveryResult(
+                delivered=False,
+                outcome="failed",
+                attempts=0,
+                error=f"{type(exc).__name__}: {exc}",
+            )
+            await self._record_callback_status(rule, CallbackStatus.FAILED, now=now)
+            return delivery
+
+        if not runtime_config.callback_enabled:
             delivery = HomeAssistantDeliveryResult(
                 delivered=False,
                 outcome="skipped_disabled",
@@ -955,7 +1239,12 @@ class HomeAssistantService:
             return delivery
 
         try:
-            delivery = await self._invoke_client(rule.callback, payload)
+            delivery = await self._invoke_client(
+                rule.callback,
+                payload,
+                base_url=runtime_config.base_url,
+                api_token=runtime_config.api_token,
+            )
         except Exception as exc:
             logger.exception(
                 "Unexpected error delivering Home Assistant callback for rule %s",
@@ -984,10 +1273,17 @@ class HomeAssistantService:
         self,
         callback: OutboundCallbackConfig,
         payload: dict[str, Any],
+        *,
+        base_url: str,
+        api_token: str,
     ) -> HomeAssistantDeliveryResult:
         assert self._ha_client is not None
         if callback.type is CallbackType.WEBHOOK and callback.webhook_id is not None:
-            return await self._ha_client.trigger_webhook(callback.webhook_id, payload)
+            return await self._ha_client.trigger_webhook(
+                callback.webhook_id,
+                payload,
+                base_url=base_url,
+            )
         if (
             callback.type is CallbackType.SERVICE
             and callback.service_domain is not None
@@ -997,6 +1293,8 @@ class HomeAssistantService:
                 callback.service_domain,
                 callback.service_name,
                 payload,
+                base_url=base_url,
+                api_token=api_token,
             )
         return HomeAssistantDeliveryResult(
             delivered=False,
@@ -1097,6 +1395,11 @@ def build_database_home_assistant_service_scope(
     ha_client: HomeAssistantClient | None = None,
     callback_enabled: bool = False,
     allow_auto_create_rules: bool = False,
+    env_base_url: str = "http://homeassistant.local:8123",
+    env_api_token: str = "",
+    env_webhook_secret: str = "",
+    allowed_hosts: tuple[str, ...] = (),
+    secret_cipher: SecretCipher | None = None,
     clock: Clock | None = None,
     tracer_provider: TracerProvider | None = None,
     meter_provider: MeterProvider | None = None,
@@ -1123,6 +1426,11 @@ def build_database_home_assistant_service_scope(
                 ha_client=ha_client,
                 callback_enabled=callback_enabled,
                 allow_auto_create_rules=allow_auto_create_rules,
+                env_base_url=env_base_url,
+                env_api_token=env_api_token,
+                env_webhook_secret=env_webhook_secret,
+                allowed_hosts=allowed_hosts,
+                secret_cipher=secret_cipher,
                 clock=clock,
                 tracer_provider=tracer_provider,
                 meter_provider=meter_provider,

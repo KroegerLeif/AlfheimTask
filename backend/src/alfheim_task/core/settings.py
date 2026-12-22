@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from alfheim_task.core.crypto import MIN_ENCRYPTION_KEY_LENGTH
 from alfheim_task.core.home_assistant import parse_allowed_hosts, validate_ha_base_url
 
 AppEnv = Literal["development", "test", "production"]
@@ -50,6 +51,7 @@ class Settings(BaseSettings):
     auth_fallback_user_header: str = "X-Auth-Request-User"
     dev_auth_bypass: bool = False
     dev_auth_user: str = "dev-user"
+    app_encryption_key: str = ""
 
     database_url: str = "postgresql+psycopg://alfheim_task:change-me@postgres:5432/alfheim_task"
     database_pool_pre_ping: bool = True
@@ -173,20 +175,36 @@ class Settings(BaseSettings):
             allowed_hosts=self.parsed_ha_allowed_hosts,
         )
 
+        encryption_key = self.app_encryption_key.strip()
+        self.app_encryption_key = encryption_key
+        if encryption_key:
+            if encryption_key.lower() == "change-me":
+                raise ValueError("APP_ENCRYPTION_KEY must not be set to 'change-me'")
+            if len(encryption_key) < MIN_ENCRYPTION_KEY_LENGTH:
+                raise ValueError(
+                    f"APP_ENCRYPTION_KEY must be at least {MIN_ENCRYPTION_KEY_LENGTH} characters "
+                    "when set"
+                )
+
         if self.app_env == "production":
             webhook_secret = self.ha_webhook_secret.strip()
-            if not webhook_secret or webhook_secret.lower() == "change-me":
+            # Allow blank HA_WEBHOOK_SECRET for zero-HA installs; reject literal placeholders.
+            if webhook_secret.lower() == "change-me":
                 raise ValueError(
-                    "HA_WEBHOOK_SECRET must be set to a non-placeholder secret "
+                    "HA_WEBHOOK_SECRET must not be set to the placeholder 'change-me' "
                     "when APP_ENV=production"
                 )
-            if self.ha_callback_enabled:
-                api_token = self.ha_api_token.strip()
-                if not api_token or api_token.lower() == "change-me":
-                    raise ValueError(
-                        "HA_API_TOKEN must be set to a non-placeholder token when "
-                        "HA_CALLBACK_ENABLED=true and APP_ENV=production"
-                    )
+            api_token = self.ha_api_token.strip()
+            if api_token.lower() == "change-me":
+                raise ValueError(
+                    "HA_API_TOKEN must not be set to the placeholder 'change-me' "
+                    "when APP_ENV=production"
+                )
+            if self.ha_callback_enabled and not api_token:
+                raise ValueError(
+                    "HA_API_TOKEN must be set to a non-placeholder token when "
+                    "HA_CALLBACK_ENABLED=true and APP_ENV=production"
+                )
         return self
 
 

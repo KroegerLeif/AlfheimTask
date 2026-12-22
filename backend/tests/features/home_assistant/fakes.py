@@ -8,6 +8,7 @@ from copy import deepcopy
 from typing import Any
 from uuid import UUID
 
+from alfheim_task.core.crypto import SecretCipher
 from alfheim_task.core.home_assistant import HomeAssistantDeliveryResult
 from alfheim_task.features.chores.application.service import ChoreCompletedHook, ChoreService
 from alfheim_task.features.home_assistant.application.service import (
@@ -18,7 +19,11 @@ from alfheim_task.features.home_assistant.domain.errors import (
     AutomationRuleConflictError,
     AutomationRuleNotFoundError,
 )
-from alfheim_task.features.home_assistant.domain.models import AutomationRule, WebhookEvent
+from alfheim_task.features.home_assistant.domain.models import (
+    AutomationRule,
+    StoredHomeAssistantSettings,
+    WebhookEvent,
+)
 from alfheim_task.features.home_assistant.domain.repository import (
     EventListFilter,
     RuleListFilter,
@@ -32,6 +37,7 @@ class InMemoryAutomationRepository:
     def __init__(self) -> None:
         self._rules: dict[UUID, AutomationRule] = {}
         self._events: dict[UUID, WebhookEvent] = {}
+        self._settings: dict[str, StoredHomeAssistantSettings] = {}
 
     async def create_rule(self, rule: AutomationRule) -> AutomationRule:
         for existing in self._rules.values():
@@ -154,6 +160,18 @@ class InMemoryAutomationRepository:
         page = matched[filters.offset : filters.offset + filters.limit]
         return [deepcopy(item) for item in page], total
 
+    async def get_settings(self, household_slug: str) -> StoredHomeAssistantSettings | None:
+        stored = self._settings.get(household_slug)
+        return deepcopy(stored) if stored is not None else None
+
+    async def upsert_settings(
+        self,
+        settings: StoredHomeAssistantSettings,
+    ) -> StoredHomeAssistantSettings:
+        stored = deepcopy(settings)
+        self._settings[stored.household_slug] = stored
+        return deepcopy(stored)
+
 
 class RecordingHomeAssistantClient:
     """In-memory HomeAssistantClient recording calls and simulating delivery outcomes."""
@@ -166,6 +184,7 @@ class RecordingHomeAssistantClient:
     ) -> None:
         self.webhook_calls: list[tuple[str, dict[str, Any]]] = []
         self.service_calls: list[tuple[str, str, dict[str, Any]]] = []
+        self.call_overrides: list[tuple[str | None, str | None]] = []
         self.closed = False
         self._result = result or HomeAssistantDeliveryResult(
             delivered=True,
@@ -179,8 +198,11 @@ class RecordingHomeAssistantClient:
         self,
         webhook_id: str,
         payload: Mapping[str, Any],
+        *,
+        base_url: str | None = None,
     ) -> HomeAssistantDeliveryResult:
         self.webhook_calls.append((webhook_id, dict(payload)))
+        self.call_overrides.append((base_url, None))
         if self._fail_with is not None:
             raise self._fail_with
         return self._result
@@ -190,8 +212,12 @@ class RecordingHomeAssistantClient:
         domain: str,
         service: str,
         payload: Mapping[str, Any],
+        *,
+        base_url: str | None = None,
+        api_token: str | None = None,
     ) -> HomeAssistantDeliveryResult:
         self.service_calls.append((domain, service, dict(payload)))
+        self.call_overrides.append((base_url, api_token))
         if self._fail_with is not None:
             raise self._fail_with
         return self._result
@@ -207,6 +233,11 @@ def make_home_assistant_service_scope(
     ha_client: RecordingHomeAssistantClient | None = None,
     callback_enabled: bool = False,
     allow_auto_create_rules: bool = False,
+    env_base_url: str = "http://homeassistant.local:8123",
+    env_api_token: str = "",
+    env_webhook_secret: str = "",
+    allowed_hosts: tuple[str, ...] = (),
+    secret_cipher: SecretCipher | None = None,
     tz_name: str = "Europe/Berlin",
     clock: FixedClock | None = None,
     on_chore_completed: ChoreCompletedHook | None = None,
@@ -227,6 +258,11 @@ def make_home_assistant_service_scope(
             ha_client=ha_client,
             callback_enabled=callback_enabled,
             allow_auto_create_rules=allow_auto_create_rules,
+            env_base_url=env_base_url,
+            env_api_token=env_api_token,
+            env_webhook_secret=env_webhook_secret,
+            allowed_hosts=allowed_hosts,
+            secret_cipher=secret_cipher,
             clock=clock,
         )
 

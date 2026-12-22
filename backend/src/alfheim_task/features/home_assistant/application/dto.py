@@ -165,3 +165,13 @@ class TestRuleResult:
     trigger_result: InboundTriggerResult | None = None
     callback_result: HomeAssistantDeliveryResult | None = None
     detail: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class UpdateHomeAssistantSettingsCommand:
+    """Partial settings update where UNSET preserves existing overrides and None reverts to .env."""
+
+    base_url: str | None | Unset = UNSET
+    callback_enabled: bool | None | Unset = UNSET
+    api_token: str | None | Unset = UNSET
+    webhook_secret: str | None | Unset = UNSET

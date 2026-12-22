@@ -8,6 +8,7 @@ from uuid import UUID
 
 from alfheim_task.features.home_assistant.domain.models import (
     AutomationRule,
+    StoredHomeAssistantSettings,
     WebhookEvent,
     WebhookEventOutcome,
 )
@@ -90,3 +91,12 @@ class AutomationRepository(Protocol):
         filters: EventListFilter,
     ) -> tuple[list[WebhookEvent], int]:
         """Return recent inbound webhook events and total matching count, newest first."""
+
+    async def get_settings(self, household_slug: str) -> StoredHomeAssistantSettings | None:
+        """Return persisted DB overrides for the household's HA integration, or None."""
+
+    async def upsert_settings(
+        self,
+        settings: StoredHomeAssistantSettings,
+    ) -> StoredHomeAssistantSettings:
+        """Insert or update persisted DB overrides for the household's HA integration."""
